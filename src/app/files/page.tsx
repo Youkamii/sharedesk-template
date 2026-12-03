@@ -28,8 +28,7 @@ export default async function FilesPage() {
     : null;
   if (claimed && !space) notFound();
 
-  // 로케일·데스크 설정은 기본 데스크의 것을 쓴다 — 스페이스에는 아직 설정
-  // 화면이 없고, 화면 언어가 스페이스마다 널뛰면 오히려 혼란스럽다.
+  // 화면 언어는 모든 데스크에서 기본 데스크 설정을 따른다.
   const deskSettings = await runWithSpace(null, () =>
     getDeskSettingsOrDefault(),
   );
@@ -81,7 +80,7 @@ export default async function FilesPage() {
   ]);
   return (
     <FilesView
-      isSpace={space !== null}
+      spaceSlug={space?.slug ?? null}
       initialFolderColors={folderColors}
       publicFolderIds={publicFolderIds}
       initialNickname={baseUser?.nickname ?? null}

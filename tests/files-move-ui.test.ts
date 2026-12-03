@@ -1319,7 +1319,7 @@ test("승인된 Google 사용자는 파일 화면에서 세션 발신자로 피�
   const trayEnd = source.indexOf("</div>", trayStart);
   const userTray = source.slice(trayStart, trayEnd);
   const feedbackButtonIndex = userTray.indexOf("{canSendFeedback && (");
-  const adminControlsIndex = userTray.indexOf("{isAdmin && !isSpace && (");
+  const adminControlsIndex = userTray.indexOf("{adminHref && (");
 
   assert.ok(trayStart >= 0 && trayEnd > trayStart);
   assert.ok(

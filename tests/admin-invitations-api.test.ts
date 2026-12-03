@@ -302,11 +302,13 @@ test("관리자 초대 코드 API 권한과 상태 변경", async (t) => {
     "bin",
     "next",
   );
-  const child = spawn(process.execPath, [nextBin, "dev", "-p", String(port)], {
+  const nextArgs = [nextBin, "dev", "-H", "127.0.0.1", "-p", String(port)];
+  const child = spawn(process.execPath, nextArgs, {
     cwd: process.cwd(),
     env: {
       ...process.env,
       STORAGE_DRIVER: "local",
+      SHAREDESK_DEFAULT_LOCALE: "ko",
       LOCAL_STORAGE_ROOT: root,
       SESSION_SECRET,
       ADMIN_EMAILS: "admin@example.com",
@@ -332,6 +334,45 @@ test("관리자 초대 코드 API 권한과 상태 변경", async (t) => {
   assert.equal(forbidden.status, 403);
 
   const adminCookie = `sharedesk_session=${session("admin-sub")}`;
+  await t.test("추가 데스크의 관리 도구는 그 데스크 안에서만 열린다", async () => {
+    const headers = { Cookie: adminCookie, "Content-Type": "application/json" };
+    const created = await fetch(`${origin}/api/spaces`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ slug: "team", name: "Team Desk" }),
+    });
+    assert.equal(created.status, 201);
+
+    const pageHtml = async (pathname: string) => {
+      const response = await fetch(origin + pathname, { headers, redirect: "manual" });
+      assert.equal(response.status, 200, pathname);
+      return response.text();
+    };
+    const picker = await pageHtml("/spaces");
+    assert.match(picker, /href="\/team\/files"/);
+    assert.doesNotMatch(picker, />(이름 바꾸기|멤버 관리|등록 해제)<\/button>/);
+    assert.match(await pageHtml("/team/files"), /href="\/team\/admin"/);
+    const admin = await pageHtml("/team/admin");
+    assert.match(admin, /<h1>Team Desk<\/h1>/);
+    assert.match(admin, /href="\/team\/files"/);
+    for (const label of ["이름 바꾸기", "멤버 관리", "등록 해제"]) {
+      assert.ok(admin.includes(`>${label}</button>`), label);
+    }
+
+    const added = await fetch(`${origin}/api/spaces/team/members`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ userId: "member-sub", role: "viewer" }),
+    });
+    assert.equal(added.status, 201);
+    const memberPage = await fetch(`${origin}/team/admin`, {
+      headers: { Cookie: `sharedesk_session=${session("member-sub")}` },
+      redirect: "manual",
+    });
+    assert.equal(memberPage.status, 307);
+    assert.equal(new URL(memberPage.headers.get("location")!, origin).pathname, "/team/files");
+  });
+
   const listedInvitations = await fetch(`${origin}/api/admin/invitations`, {
     headers: { Cookie: adminCookie },
   });

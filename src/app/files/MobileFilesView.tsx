@@ -45,6 +45,7 @@ type Props = {
   userEmail: string;
   rootId: string;
   allowUpload: boolean;
+  adminHref: string | null;
   // 손님은 스페이스 선택(/spaces)에 갈 수 없어 로그아웃만 보인다(#14).
   isGuest?: boolean;
 };
@@ -75,6 +76,7 @@ export default function MobileFilesView({
   userEmail,
   rootId,
   allowUpload,
+  adminHref,
   isGuest = false,
 }: Props) {
   const router = useRouter();
@@ -894,6 +896,11 @@ export default function MobileFilesView({
               >
                 ✉
               </button>
+            )}
+            {adminHref && (
+              <a href={adminHref} className={styles.logoutButton}>
+                {t("관리자")}
+              </a>
             )}
             {/* 목록 화면에는 작업표시줄이 없다. 나갈 길을 상단에 둔다 — 데스크
                 밖으로 나가는 문은 스페이스 선택 하나(로그아웃은 그 화면에),

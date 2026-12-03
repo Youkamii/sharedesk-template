@@ -1,7 +1,4 @@
-/* 데스크 선택 화면(#12·#14) — 로그인 다음의 "전 단계". 팔레트와 2px
-   빛/어둠 프레임 문법은 Dusk Room OS(DESIGN.md, desktop.module.css)를
-   그대로 따른다. 여기서 main(기본 데스크)과 스페이스를 고르고, 관리자는
-   스페이스 관리(생성·이름·멤버·해제)도 여기서 한다. */
+/* 데스크 선택 화면과 스페이스 관리자 화면. */
 
 .screen {
   display: flex;
@@ -151,7 +148,12 @@
   background: #f2a56f;
 }
 
-/* 카드 하단 관리 줄(관리자) — 이름 바꾸기 · 멤버 · 등록 해제. */
+.deskHeading h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+}
+
 .adminRow {
   display: flex;
   flex-wrap: wrap;

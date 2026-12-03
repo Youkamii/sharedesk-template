@@ -43,7 +43,7 @@ export async function proxy(req: NextRequest) {
         : NextResponse.redirect(new URL("/", req.url));
     }
     // /sea/files/x → /files/x 로 rewrite하고 슬러그를 헤더에 싣는다.
-    const url = req.nextUrl.clone();
+    const url = new URL(req.url);
     url.pathname = spaceRoute.rewritePath;
     const requestHeaders = stripForgedSpaceHeader(req.headers);
     requestHeaders.set(SPACE_HEADER, spaceRoute.slug);

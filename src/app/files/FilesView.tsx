@@ -797,7 +797,7 @@ export default function FilesView({
   locale,
   allowMemberLocale,
   initialNickname = null,
-  isSpace = false,
+  spaceSlug,
   publicFolderIds = [],
   initialFolderColors = {},
 }: {
@@ -817,13 +817,11 @@ export default function FilesView({
   publicFolderIds?: string[];
   // 폴더 색 맵(layoutKey → 색, #14). SSR 시드 후 변경은 로컬로 갱신한다.
   initialFolderColors?: Record<string, FolderColorId>;
-  // 스페이스(비기본) 데스크인가(#12). 기본 데스크 전용이거나 아직 스페이스
-  // 지원이 없는 기능(관리자 화면 진입, 공유·간이 링크, 다른 데스크에서 받기)을
-  // 스페이스에서는 숨긴다 — 공유 링크는 소비 라우트가 기본 데스크만 봐서
-  // 스페이스에서 만들면 죽은 링크가 되기 때문이다(인수인계 "나중에 다룰 것").
-  isSpace?: boolean;
+  spaceSlug: string | null;
 }) {
   const router = useRouter();
+  const isSpace = spaceSlug !== null;
+  const adminHref = isAdmin ? (spaceSlug ? `/${spaceSlug}/admin` : "/admin") : null;
   // 언어는 쿠키 → 서버 재렌더로 바뀌므로 ref로 최신 값을 잡아 두면
   // useCallback 안에서도 항상 현재 언어로 번역된다.
   const localeRef = useRef(locale);
@@ -7966,6 +7964,7 @@ export default function FilesView({
         rootId={ROOT_ID}
         allowUpload={allowUpload}
         isGuest={isGuest}
+        adminHref={adminHref}
       />
     );
   }
@@ -9819,9 +9818,8 @@ export default function FilesView({
               <span className={styles.feedbackMailIcon} aria-hidden="true" />
             </button>
           )}
-          {/* 관리 화면은 기본 데스크 전용(#12) — 스페이스에는 없다. */}
-          {isAdmin && !isSpace && (
-            <a href="/admin" className={styles.trayLink}>
+          {adminHref && (
+            <a href={adminHref} className={styles.trayLink}>
               {t("관리자")}
             </a>
           )}

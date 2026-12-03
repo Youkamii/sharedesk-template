@@ -46,7 +46,7 @@ export async function listAccessibleSpaces(
 
 /**
  * 로그인·초대 수락·재방문의 목적지 (#14). 스페이스 수와 무관하게 항상
- * 데스크 선택 화면이다 — 스페이스가 없어도 main 카드가 서고, 스페이스
- * 관리도 그 화면이 맡는다. 손님(스페이스 없음)은 호출자가 /files로 보낸다.
+ * 데스크 선택 화면이다 — 스페이스가 없어도 main 카드가 선다.
+ * 손님(스페이스 없음)은 호출자가 /files로 보낸다.
  */
 export const LANDING_PATH = "/spaces";
