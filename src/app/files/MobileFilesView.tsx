@@ -1,6 +1,6 @@
 "use client";
 
-import { apiPath } from "@/lib/client/api-path";
+import { shareUrl, apiPath } from "@/lib/client/api-path";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { translate, type Locale } from "@/lib/i18n";
@@ -456,7 +456,7 @@ export default function MobileFilesView({
         },
       );
       if (!body.link?.linkId) throw new Error(t("공유 링크를 만들지 못했습니다"));
-      const url = `${window.location.origin}/api/share/${body.link.linkId}`;
+      const url = shareUrl(body.link.linkId);
       closeSheet();
       try {
         await navigator.clipboard.writeText(url);

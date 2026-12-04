@@ -1,6 +1,6 @@
 "use client";
 
-import { apiPath } from "@/lib/client/api-path";
+import { shareUrl, apiPath } from "@/lib/client/api-path";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -83,10 +83,6 @@ function errorMessage(value: unknown, fallback: string) {
 
 function isAbortError(value: unknown) {
   return value instanceof DOMException && value.name === "AbortError";
-}
-
-function shareUrl(linkId: string) {
-  return `${window.location.origin}/api/share/${linkId}`;
 }
 
 export default function ShareLinkDialog({

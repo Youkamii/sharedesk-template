@@ -1,7 +1,8 @@
 // 공유·간이 링크 받기 화면(#17 B-3)이 그릴 값을 서버에서 모은다. 링크 라우트와
-// 같은 입구(resolveShareLink)·같은 범위 가드(isWithin)를 쓰고, 링크 소비는 기본
-// 데스크 전용이라 문맥을 고정한다. 화면(page.tsx)과 테스트가 함께 부른다.
+// 같은 링크 판정과 범위 검사를 사용한다.
 
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
+import type { SpaceContext } from "@/lib/space-store";
 import { sortEntries } from "@/lib/client/mobile-listing";
 import { describeShareLanding, type ShareLandingModel } from "@/lib/share-landing";
 import { resolveShareLink } from "@/lib/share-links";
@@ -14,7 +15,7 @@ import { findUserById } from "@/lib/users";
 // 명단에 없는 사람(접속 키 손님 등)이면 null — 화면은 보낸 사람 줄을 감춘다.
 async function senderNickname(createdByUserId: string): Promise<string | null> {
   if (!createdByUserId) return null;
-  const user = await findUserById(createdByUserId).catch(() => null);
+  const user = await runWithSpace(null, () => findUserById(createdByUserId)).catch(() => null);
   return user?.nickname ?? null;
 }
 
@@ -23,9 +24,11 @@ async function senderNickname(createdByUserId: string): Promise<string | null> {
 export async function loadShareLanding(
   linkId: string,
   rawEntryId: string | null,
-): Promise<{ model: ShareLandingModel; renderedAt: number } | null> {
-  const model = await runWithSpace(null, async () => {
-    const link = await resolveShareLink(linkId).catch(() => null);
+): Promise<{ model: ShareLandingModel; renderedAt: number; space: SpaceContext | null } | null> {
+  const target = await resolveDeskToken(linkId);
+  if (!target) return null;
+  const model = await runWithSpace(target.space, async () => {
+    const link = await resolveShareLink(target.token).catch(() => null);
     if (!link) return null;
     try {
       const adapter = getAdapter();
@@ -67,5 +70,5 @@ export async function loadShareLanding(
       return null;
     }
   });
-  return model ? { model, renderedAt: Date.now() } : null;
+  return model ? { model: { ...model, linkId }, renderedAt: Date.now(), space: target.space } : null;
 }

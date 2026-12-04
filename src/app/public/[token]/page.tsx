@@ -1,6 +1,7 @@
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
-import { COOKIE_NAME, resolveSession } from "@/lib/auth";
+import { COOKIE_NAME } from "@/lib/auth";
 import { LOCALE_COOKIE, resolveEffectiveLocale } from "@/lib/i18n";
 import {
   getPublicFolder,
@@ -9,13 +10,12 @@ import {
   readPublicFolderNote,
   resolvePublicFolderTarget,
 } from "@/lib/public-folders";
-import { runWithSpace } from "@/lib/space-context";
+import { runWithSpace, resolveSpaceSession } from "@/lib/space-context";
 import { getDeskSettingsOrDefault } from "@/lib/users";
 import PublicFolderView from "./PublicFolderView";
 
 // 공개 폴더 화면(#10). proxy matcher 밖이라 무서명으로 열리고, 접근 판정은
-// 여기(페이지)와 공개 API 양쪽이 한다. 공개 폴더는 기본 데스크 전용 —
-// 모든 판정·조회를 기본 문맥으로 고정한다.
+// 여기(페이지)와 공개 API 양쪽에서 링크가 가리키는 데스크 명단으로 판정한다.
 export default async function PublicFolderPage({
   params,
 }: {
@@ -25,13 +25,16 @@ export default async function PublicFolderPage({
   const cookieStore = await cookies();
   const sessionToken = cookieStore.get(COOKIE_NAME)?.value;
 
-  const resolved = await runWithSpace(null, async () => {
-    const folder = await getPublicFolder(token);
+  const target = await resolveDeskToken(token);
+  if (!target) notFound();
+  const resolved = await runWithSpace(target.space, async () => {
+    const folder = await getPublicFolder(target.token);
     if (!folder) return null;
     // 페이지는 폴링이 아니라 1회 렌더라, 나가기 버튼 판정을 겸해 세션을
     // 항상 해석한다. "데스크 사용자"(손님 포함)면 나가기가 보인다 —
     // 제한 공개(minRole)의 명단 멤버 판정과는 별개 술어다.
-    const session = await resolveSession(sessionToken);
+    const result = await resolveSpaceSession(sessionToken, target.space);
+    const session = result.kind === "ok" ? result.session : null;
     if (publicFolderAccess(folder, session) !== "open") return null;
     // 대상 폴더 실체 확인(경로 재사용·대소문자 변형 방어) — 공개 API와
     // 같은 공통 판정.
@@ -57,6 +60,7 @@ export default async function PublicFolderPage({
   return (
     <PublicFolderView
       token={token}
+      filesHref={target.space ? '/' + target.space.slug + '/files' : '/files'}
       name={resolved.folder.name}
       initialNote={resolved.note}
       initialNoteHash={

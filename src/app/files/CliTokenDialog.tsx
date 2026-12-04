@@ -79,7 +79,7 @@ export default function CliTokenDialog({ locale, onClose, onNotice }: Props) {
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const origin = typeof window === "undefined" ? "" : window.location.origin + apiPath("");
 
   async function issue() {
     if (busy) return;

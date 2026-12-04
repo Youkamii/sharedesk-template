@@ -1,3 +1,4 @@
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
 import { NextRequest, NextResponse } from "next/server";
 import {
   SHARE_LINK_ID_PATTERN,
@@ -225,8 +226,10 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ linkId: string }> },
 ) {
-  return runWithSpace(null, async () => {
-    const { linkId } = await params;
+  const { linkId } = await params;
+  const target = await resolveDeskToken(linkId);
+  if (!target) return missing();
+  return runWithSpace(target.space, async () => {
     // 사람이 브라우저로 연 링크(#17 B-3)는 받기 화면으로 보낸다 — 이름·크기·
     // 보낸 사람·남은 시간을 보고 "받기"를 누르게. 화면이 링크·항목 판정을
     // 직접 하므로 여기서는 저장소를 읽지 않는다. curl·다운로드 관리자처럼
@@ -234,7 +237,7 @@ export async function GET(
     // 아래에서 바로 처리한다. Location은 상대 경로 — 터널·프록시 뒤에서도 같은
     // 호스트로 돌아온다.
     if (
-      SHARE_LINK_ID_PATTERN.test(linkId) &&
+      SHARE_LINK_ID_PATTERN.test(target.token) &&
       wantsShareLanding(req.headers.get("accept"), req.nextUrl.searchParams)
     ) {
       return new Response(null, {
@@ -249,7 +252,7 @@ export async function GET(
         },
       });
     }
-    const link = await resolveShareLink(linkId).catch(() => null);
+    const link = await resolveShareLink(target.token).catch(() => null);
     if (!link) return missing();
 
     const rawRange = req.headers.get("range");
@@ -283,7 +286,7 @@ export async function GET(
           if (wantsManifest) {
             return manifestResponse(link.expiresAt, entry, children);
           }
-          return folderPage(link.linkId, link.name, link.expiresAt, entry, children);
+          return folderPage(linkId, link.name, link.expiresAt, entry, children);
         }
         if (wantsManifest) return manifestResponse(link.expiresAt, entry, null);
         if (wantsPreview) {

@@ -1,4 +1,4 @@
-import { runWithSpace, toSpaceContext } from "@/lib/space-context";
+import { runWithSpace, toSpaceContext, spaceMemberAllowsSession } from "@/lib/space-context";
 import { listSpaces } from "@/lib/spaces";
 import { findUserById } from "@/lib/users";
 
@@ -15,6 +15,8 @@ export interface SpaceAccessor {
   userId: string;
   isAdmin: boolean;
   isGuest: boolean;
+  presenceLeaseId?: string;
+  issuedAtSeconds?: number;
 }
 
 /**
@@ -29,15 +31,11 @@ export async function listAccessibleSpaces(
   const spaces = await runWithSpace(null, () => listSpaces());
   const accessible: AccessibleSpace[] = [];
   for (const space of spaces) {
-    if (accessor.isAdmin) {
-      accessible.push({ slug: space.slug, name: space.name });
-      continue;
-    }
     if (accessor.isGuest) continue;
     const member = await runWithSpace(toSpaceContext(space), () =>
       findUserById(accessor.userId, { fresh: options?.fresh }),
     );
-    if (member && member.status === "approved") {
+    if (spaceMemberAllowsSession(member, accessor)) {
       accessible.push({ slug: space.slug, name: space.name });
     }
   }

@@ -1,3 +1,4 @@
+import { listAccessibleSpaces } from "@/lib/space-access";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { COOKIE_NAME, resolveIdentity } from "@/lib/auth";
@@ -21,13 +22,17 @@ const ERRORS: Record<string, string> = {
 export default async function JoinPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; code?: string }>;
+  searchParams: Promise<{ error?: string; code?: string; invite?: string }>;
 }) {
   const cookieStore = await cookies();
   const me = await resolveIdentity(cookieStore.get(COOKIE_NAME)?.value);
   if (!me) redirect("/");
   // 이미 승인된 사람은 로그인과 같은 목적지 — 데스크 선택(#14).
-  if (me.status === "approved") redirect("/spaces");
+  const { error, code, invite } = await searchParams;
+  if (!code && !error && !invite && (me.status === "approved" ||
+      (me.status === "pending" && (await listAccessibleSpaces({ ...me, isGuest: false })).length > 0))) {
+    redirect("/spaces");
+  }
   if (me.status === "blocked") redirect("/pending");
 
   const locale = resolveEffectiveLocale(
@@ -39,7 +44,6 @@ export default async function JoinPage({
 
   // code는 초대 QR(#15 A-5)이 실어 온다 — 폼에 미리 채워 주기만 하고,
   // 검증은 종전대로 제출 라우트가 한다.
-  const { error, code } = await searchParams;
 
   if (isWidgetCookieStore(cookieStore)) {
     return (
@@ -57,7 +61,7 @@ export default async function JoinPage({
             </p>
           )}
           <div className={auth.authForm}>
-            <JoinCodeForm locale={locale} />
+            <JoinCodeForm locale={locale} initialCode={code} />
           </div>
           <div className={auth.authFoot}>
             <small>{t("다른 Google 계정을 쓰려면 먼저 로그아웃하세요.")}</small>

@@ -1,3 +1,4 @@
+import { currentSpaceFolderId } from "@/lib/space-store";
 import { errorResponse, runWithSession } from "@/lib/api";
 import {
   leavePresenceGroup,
@@ -12,14 +13,16 @@ import { cleanupExpiredShareLinks } from "@/lib/share-links";
 
 const MAX_PRESENCE_BODY_BYTES = 512 * 1024;
 const CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
-let cleanupAfter = 0;
+const cleanupAfter = new Map<string | null, number>();
 
 class PresenceBodyTooLargeError extends Error {}
 
 async function cleanupIfDue() {
   const now = Date.now();
-  if (now < cleanupAfter) return;
-  cleanupAfter = now + CLEANUP_INTERVAL_MS;
+  const desk = currentSpaceFolderId();
+  if (now < (cleanupAfter.get(desk) ?? 0)) return;
+  for (const [id, until] of cleanupAfter) if (until <= now) cleanupAfter.delete(id);
+  cleanupAfter.set(desk, now + CLEANUP_INTERVAL_MS);
   await cleanupExpiredShareLinks(10).catch((error) => {
     console.error("[presence] 만료 파일 정리 실패", error);
   });

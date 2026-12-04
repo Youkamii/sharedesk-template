@@ -240,8 +240,7 @@ export async function resolvePublicFolderTarget(
  * 쓴다. 문자열 대조가 아니라 실체(layoutKey)로 판정하는 이유는
  * resolvePublicFolderTarget 주석 (2) 참조.
  *
- * 주의: 등록부는 기본 데스크 전용이다. 호출자는 반드시 기본 데스크
- * 문맥(러너의 space === null)에서만 이 판정을 쓴다.
+ * 등록부와 폴더를 같은 데스크 문맥에서 조회한다.
  */
 export async function publicFolderAtFolderId(
   folderId: string,

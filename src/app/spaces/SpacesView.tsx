@@ -12,11 +12,13 @@ export default function SpacesView({
   locale,
   spaces,
   canManage,
+  mainAccessible,
   userName,
 }: {
   locale: Locale;
   spaces: AccessibleSpace[];
   canManage: boolean;
+  mainAccessible: boolean;
   userName: string;
 }) {
   const { router, t, apiJson, run, busy, error } = useSpaceActions(locale);
@@ -47,7 +49,7 @@ export default function SpacesView({
           )}
 
           <ul className={styles.deskList}>
-            <li className={styles.deskCard}>
+            {mainAccessible && <li className={styles.deskCard}>
               {/* 기본 데스크는 main이라는 이름의 데스크로 함께 선다(#14). */}
               <DeskLink
                 href="/files"
@@ -55,7 +57,7 @@ export default function SpacesView({
                 address="/files"
                 enterLabel={t("입장")}
               />
-            </li>
+            </li>}
             {spaces.map((space) => (
               <li key={space.slug} className={styles.deskCard}>
                 <DeskLink
@@ -79,6 +81,7 @@ export default function SpacesView({
           )}
 
           <div className={styles.footerRow}>
+            <Link href="/join?invite=1" className={styles.pixelButton}>{t("초대 코드")}</Link>
             <LogoutButton locale={locale} className={styles.pixelButton} />
           </div>
         </div>

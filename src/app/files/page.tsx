@@ -28,8 +28,7 @@ export default async function FilesPage() {
     : null;
   if (claimed && !space) notFound();
 
-  // 화면 언어는 모든 데스크에서 기본 데스크 설정을 따른다.
-  const deskSettings = await runWithSpace(null, () =>
+  const deskSettings = await runWithSpace(toSpaceContext(space), () =>
     getDeskSettingsOrDefault(),
   );
   const locale = resolveEffectiveLocale(
@@ -69,14 +68,11 @@ export default async function FilesPage() {
   const baseUser = session.isGuest
     ? null
     : await runWithSpace(null, () => findUserById(session.userId));
-  // 폴더 색(#14)은 지금 보는 데스크의 것, 공유 배지는 기본 데스크 전용.
   const [folderColors, publicFolderIds] = await Promise.all([
     runWithSpace(space ? toSpaceContext(space) : null, () => getFolderColors()),
-    space === null
-      ? runWithSpace(null, async () =>
-          (await listPublicFolders()).map((folder) => folder.folderId),
-        )
-      : Promise.resolve([] as string[]),
+    runWithSpace(toSpaceContext(space), async () =>
+      (await listPublicFolders()).map((folder) => folder.folderId),
+    ),
   ]);
   return (
     <FilesView

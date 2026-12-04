@@ -1,3 +1,4 @@
+import { deskToken } from "@/lib/desk-token";
 import { matchSpaceRoute } from "@/lib/space-routing";
 
 // 클라이언트의 스페이스 API 경로 헬퍼 (#12 1번).
@@ -26,4 +27,9 @@ export function apiPath(path: string): string {
   if (typeof window === "undefined") return path;
   const slug = spaceSlugFromPathname(window.location.pathname);
   return slug ? `/${slug}${path}` : path;
+}
+
+export function shareUrl(linkId: string): string {
+  const slug = spaceSlugFromPathname(window.location.pathname);
+  return window.location.origin + "/api/share/" + deskToken(slug, linkId);
 }

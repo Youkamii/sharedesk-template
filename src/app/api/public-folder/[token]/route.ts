@@ -1,3 +1,4 @@
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
 import { NextRequest, NextResponse } from "next/server";
 import { getLayoutSnapshot } from "@/lib/desktop-layout";
 import {
@@ -18,8 +19,10 @@ export async function GET(
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params;
-  return runWithSpace(null, async () => {
-    const resolved = await resolveOpenPublicFolder(token);
+  const target = await resolveDeskToken(token);
+  if (!target) return missing();
+  return runWithSpace(target.space, async () => {
+    const resolved = await resolveOpenPublicFolder(target.token, target.space);
     if (!resolved) return missing();
     const adapter = getAdapter();
     const entries = await adapter.list(resolved.folder.folderId);

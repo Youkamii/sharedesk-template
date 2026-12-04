@@ -1,6 +1,6 @@
 "use client";
 
-import { apiPath, spaceSlugFromPathname } from "@/lib/client/api-path";
+import { shareUrl, apiPath, spaceSlugFromPathname } from "@/lib/client/api-path";
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -813,14 +813,13 @@ export default function FilesView({
   // 입장 때 정하라는 다이얼로그를 연다. 손님은 항상 null.
   initialNickname?: string | null;
   // 공개 폴더로 등록된 폴더 id들(#14) — 아이콘에 공유 배지를 얹는다.
-  // 등록은 항상 루트라 루트 스코프에서만 대조하면 된다. 스페이스는 빈 배열.
+  // 등록은 항상 루트라 루트 스코프에서만 대조하면 된다.
   publicFolderIds?: string[];
   // 폴더 색 맵(layoutKey → 색, #14). SSR 시드 후 변경은 로컬로 갱신한다.
   initialFolderColors?: Record<string, FolderColorId>;
   spaceSlug: string | null;
 }) {
   const router = useRouter();
-  const isSpace = spaceSlug !== null;
   const adminHref = isAdmin ? (spaceSlug ? `/${spaceSlug}/admin` : "/admin") : null;
   // 언어는 쿠키 → 서버 재렌더로 바뀌므로 ref로 최신 값을 잡아 두면
   // useCallback 안에서도 항상 현재 언어로 번역된다.
@@ -1087,7 +1086,7 @@ export default function FilesView({
 
   // 열 때마다 입장 가능한 공개 폴더 목록을 새로 받는다(등록·기간 변화 반영).
   useEffect(() => {
-    if (!sidebarOpen || isSpace) return;
+    if (!sidebarOpen) return;
     let alive = true;
     void (async () => {
       try {
@@ -1106,7 +1105,7 @@ export default function FilesView({
     return () => {
       alive = false;
     };
-  }, [sidebarOpen, isSpace]);
+  }, [sidebarOpen]);
 
   // Escape·바깥 클릭으로 닫기.
   useEffect(() => {
@@ -1244,12 +1243,10 @@ export default function FilesView({
   const rootDesktopLayout = useMemo(
     () =>
       normalizeRootDesktopLayout(rootData.entries, rootData.positions, {
-        // 사이드바는 기본 데스크에만 있다 — 스페이스에서는 우측을
-        // 예약하지 않는다(없는 패널을 피해 아이콘을 옮기면 안 된다).
-        reserveSidebar: !isSpace,
+        reserveSidebar: true,
         bounds: rootDesktopBounds,
       }),
-    [rootData.entries, rootData.positions, isSpace, rootDesktopBounds],
+    [rootData.entries, rootData.positions, rootDesktopBounds],
   );
   const dialogOpen = dialog !== null;
   const updatePanelOpen = updatePanel !== null;
@@ -6157,7 +6154,7 @@ export default function FilesView({
               deltaX,
               deltaY,
               {
-                reserveSidebar: !isSpace,
+                reserveSidebar: true,
                 bounds: rootDesktopBoundsRef.current,
               },
             )
@@ -6444,7 +6441,7 @@ export default function FilesView({
         throw new Error(t("공유 링크를 만들지 못했습니다"));
       }
       setShareLinksRevision((current) => current + 1);
-      const url = `${window.location.origin}/api/share/${body.link.linkId}`;
+      const url = shareUrl(body.link.linkId);
       try {
         await navigator.clipboard.writeText(url);
         setNotice(t("1시간 공유 링크를 만들어 복사했습니다."));
@@ -9472,116 +9469,110 @@ export default function FilesView({
         <span>{t("휴지통")}</span>
       </button>
 
-      {/* 우측 가장자리 사이드바(#11). 링크·임포트·공개 폴더의 소비 라우트가
-          기본 데스크만 보므로 스페이스에서는 손잡이째 숨긴다(#12와 같은 이유). */}
-      {!isSpace && (
-        <>
-          <button
-            type="button"
-            ref={sidebarHandleRef}
-            className={`${styles.sidebarHandle} ${
-              sidebarOpen ? styles.sidebarHandleOpen : ""
-            }`}
-            aria-expanded={sidebarOpen}
-            aria-controls="desk-sidebar"
-            aria-label={sidebarOpen ? t("부가 기능 닫기") : t("부가 기능 열기")}
-            title={sidebarOpen ? t("부가 기능 닫기") : t("부가 기능 열기")}
-            onClick={() => setSidebarOpen((current) => !current)}
-          >
-            <span aria-hidden="true">{sidebarOpen ? "»" : "«"}</span>
-          </button>
-          {sidebarOpen && (
-            <aside
-              id="desk-sidebar"
-              ref={sidebarRef}
-              className={styles.sidebar}
-              aria-label={t("부가 기능")}
-            >
-              {/* 최근 파일(#16 C-1)은 멤버면 역할과 무관하게 연다. 접속 키 손님은
-                  API가 막으므로(403) 항목을 두지 않는다. */}
-              {!isGuest && (
-                <nav className={styles.sidebarActions} aria-label={t("파일 기록")}>
-                  <button type="button" onClick={openRecentWindow}>
-                    <span aria-hidden="true">◷</span>
-                    {t("최근 파일")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSidebarOpen(false);
-                      setCliTokenOpen(true);
-                    }}
-                  >
-                    <span aria-hidden="true">⌨</span>
-                    {t("CLI 연결")}
-                  </button>
-                </nav>
-              )}
-              {allowUpload && (
-                <nav className={styles.sidebarActions} aria-label={t("링크와 받기")}>
-                  <button type="button" onClick={openQuickLinkWindow}>
-                    <span aria-hidden="true">↗</span>
-                    {t("간이 링크 만들기")}
-                  </button>
-                  <button type="button" onClick={openShareLinksWindow}>
-                    <span aria-hidden="true">☍</span>
-                    {t("생성된 링크")}
-                  </button>
-                  <button type="button" onClick={openDeskImportWindow}>
-                    <span aria-hidden="true">⇱</span>
-                    {t("다른 데스크에서 받기")}
-                  </button>
-                </nav>
-              )}
-              <section
-                className={styles.sidebarPublic}
-                aria-label={t("공개 폴더 입장")}
+      <button
+        type="button"
+        ref={sidebarHandleRef}
+        className={`${styles.sidebarHandle} ${
+          sidebarOpen ? styles.sidebarHandleOpen : ""
+        }`}
+        aria-expanded={sidebarOpen}
+        aria-controls="desk-sidebar"
+        aria-label={sidebarOpen ? t("부가 기능 닫기") : t("부가 기능 열기")}
+        title={sidebarOpen ? t("부가 기능 닫기") : t("부가 기능 열기")}
+        onClick={() => setSidebarOpen((current) => !current)}
+      >
+        <span aria-hidden="true">{sidebarOpen ? "»" : "«"}</span>
+      </button>
+      {sidebarOpen && (
+        <aside
+          id="desk-sidebar"
+          ref={sidebarRef}
+          className={styles.sidebar}
+          aria-label={t("부가 기능")}
+        >
+          {/* 최근 파일(#16 C-1)은 멤버면 역할과 무관하게 연다. 접속 키 손님은
+              API가 막으므로(403) 항목을 두지 않는다. */}
+          {!isGuest && (
+            <nav className={styles.sidebarActions} aria-label={t("파일 기록")}>
+              <button type="button" onClick={openRecentWindow}>
+                <span aria-hidden="true">◷</span>
+                {t("최근 파일")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  setCliTokenOpen(true);
+                }}
               >
-                <strong>{t("공개 폴더 입장")}</strong>
-                {publicFolders.length === 0 ? (
-                  <p>{t("입장할 수 있는 공개 폴더가 없습니다.")}</p>
-                ) : (
-                  <ul>
-                    {publicFolders.map((folder) => (
-                      <li key={folder.id}>
-                        <a href={folder.url}>{folder.name}</a>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              {/* 데스크톱 위젯(#27) — 링크 대상은 src/lib/widget-download.ts가 정한다. */}
-              <section
-                className={styles.sidebarWidget}
-                aria-label={t("데스크톱 위젯")}
-              >
-                <strong>{t("데스크톱 위젯")}</strong>
-                <p>{t("바탕화면 구석에 작은 데스크를 띄웁니다. 설치는 선택입니다.")}</p>
-                <a
-                  href={WIDGET_DOWNLOAD.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={closeSidebarAfterLink}
-                >
-                  <span aria-hidden="true">⇩</span>
-                  {t("위젯 내려받기")}
-                  <span className={styles.sidebarWidgetHint}>
-                    {WIDGET_DOWNLOAD.hint}
-                  </span>
-                </a>
-                <a
-                  href={widgetGuideUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={closeSidebarAfterLink}
-                >
-                  <span aria-hidden="true">?</span>
-                  {t("위젯 안내")}
-                </a>
-              </section>
-            </aside>
+                <span aria-hidden="true">⌨</span>
+                {t("CLI 연결")}
+              </button>
+            </nav>
           )}
-        </>
+          {allowUpload && (
+            <nav className={styles.sidebarActions} aria-label={t("링크와 받기")}>
+              <button type="button" onClick={openQuickLinkWindow}>
+                <span aria-hidden="true">↗</span>
+                {t("간이 링크 만들기")}
+              </button>
+              <button type="button" onClick={openShareLinksWindow}>
+                <span aria-hidden="true">☍</span>
+                {t("생성된 링크")}
+              </button>
+              <button type="button" onClick={openDeskImportWindow}>
+                <span aria-hidden="true">⇱</span>
+                {t("다른 데스크에서 받기")}
+              </button>
+            </nav>
+          )}
+          <section
+            className={styles.sidebarPublic}
+            aria-label={t("공개 폴더 입장")}
+          >
+            <strong>{t("공개 폴더 입장")}</strong>
+            {publicFolders.length === 0 ? (
+              <p>{t("입장할 수 있는 공개 폴더가 없습니다.")}</p>
+            ) : (
+              <ul>
+                {publicFolders.map((folder) => (
+                  <li key={folder.id}>
+                    <a href={folder.url}>{folder.name}</a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          {/* 데스크톱 위젯(#27) — 링크 대상은 src/lib/widget-download.ts가 정한다. */}
+          <section
+            className={styles.sidebarWidget}
+            aria-label={t("데스크톱 위젯")}
+          >
+            <strong>{t("데스크톱 위젯")}</strong>
+            <p>{t("바탕화면 구석에 작은 데스크를 띄웁니다. 설치는 선택입니다.")}</p>
+            <a
+              href={WIDGET_DOWNLOAD.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={closeSidebarAfterLink}
+            >
+              <span aria-hidden="true">⇩</span>
+              {t("위젯 내려받기")}
+              <span className={styles.sidebarWidgetHint}>
+                {WIDGET_DOWNLOAD.hint}
+              </span>
+            </a>
+            <a
+              href={widgetGuideUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={closeSidebarAfterLink}
+            >
+              <span aria-hidden="true">?</span>
+              {t("위젯 안내")}
+            </a>
+          </section>
+        </aside>
       )}
 
       <footer className={styles.taskBar}>
@@ -9933,7 +9924,7 @@ export default function FilesView({
               >
                 {t("원래 위치 열기")}
               </MenuButton>
-              {allowEdit && !isSpace && (
+              {allowEdit && (
                 <>
                   <div className={styles.menuSeparator} />
                   <MenuButton
@@ -10109,17 +10100,14 @@ export default function FilesView({
                   ))}
                 </div>
               )}
-              {/* 공유·간이 링크는 스페이스에서 죽은 링크가 되므로 숨긴다(#12).
-                  아래 Google Drive 공유는 실제 Drive 권한이라 스페이스에서도
-                  동작해 그대로 둔다. */}
-              {allowEdit && !isSpace && (
+              {allowEdit && (
                 <MenuButton
                   onClick={() => void createFastShareLink(contextMenu.entry!)}
                 >
                   {t("1시간 빠른 공유")}
                 </MenuButton>
               )}
-              {allowEdit && !isSpace && (
+              {allowEdit && (
                 <MenuButton
                   onClick={() => openShareLinkDialog(contextMenu.entry!)}
                 >

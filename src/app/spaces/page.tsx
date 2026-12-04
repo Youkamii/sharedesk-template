@@ -14,21 +14,13 @@ export default async function SpacesPage() {
   const token = cookieStore.get(COOKIE_NAME)?.value;
 
   const result = await resolveSpaceSession(token, null, { fresh: true });
-  if (result.kind !== "ok") {
-    const identity = await runWithSpace(null, () => resolveIdentity(token));
-    redirect(
-      identity?.status === "pending"
-        ? "/join"
-        : identity?.status === "blocked"
-          ? "/pending"
-          : "/",
-    );
-  }
-  const session = result.session;
-  // 손님(접속 키)은 스페이스가 없다 — 목록이 무의미하니 기본 데스크로.
-  if (session.isGuest) redirect("/files");
-
-  const spaces = await listAccessibleSpaces(session, { fresh: true });
+  if (result.kind === "ok" && result.session.isGuest) redirect("/files");
+  const identity = await runWithSpace(null, () => resolveIdentity(token));
+  if (!identity) redirect("/");
+  if (identity.status === "blocked") redirect("/pending");
+  const spaces = await listAccessibleSpaces({ ...identity, isGuest: false }, { fresh: true });
+  const mainAccessible = result.kind === "ok";
+  if (!mainAccessible && spaces.length === 0) redirect("/join");
   const locale = resolveEffectiveLocale(
     await runWithSpace(null, () => getDeskSettingsOrDefault()),
     cookieStore.get(LOCALE_COOKIE)?.value,
@@ -37,8 +29,9 @@ export default async function SpacesPage() {
     <SpacesView
       locale={locale}
       spaces={spaces}
-      canManage={session.isAdmin}
-      userName={session.name}
+      canManage={identity.isAdmin}
+      mainAccessible={mainAccessible}
+      userName={identity.name}
     />
   );
 }

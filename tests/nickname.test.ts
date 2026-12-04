@@ -314,7 +314,7 @@ test("라우트 배선: 본인 확인·게스트 403·검증 400·관리자 응�
   assert.match(adminRoute, /listUsers/);
   assert.match(
     adminRoute,
-    /\.\.\.u, isAdmin: isAdminEmail\(u\.email\)/,
+    /nicknameHistory: account \? account\.nicknameHistory : u\.nicknameHistory/,
     "스프레드가 nickname·nicknameHistory를 함께 내려보낸다",
   );
 });

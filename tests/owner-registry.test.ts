@@ -222,7 +222,7 @@ test("설치별 증명으로 등록하고 승인된 Google 사용자가 피드�
     /"feedbackId\\nmessage\\nsubject"/,
   );
   assert.match(source, /feedbackId: feedback\.feedbackId/);
-  assert.match(adminPageSource, /return <AdminView locale=\{locale\} \/>/);
+  assert.match(adminPageSource, /<AdminView\b[^>]*\blocale=\{locale\}/);
   assert.doesNotMatch(adminSource, /피드백|\/api\/feedback/);
   assert.match(adminSource, /"현재 설치 등록"/);
   assert.match(

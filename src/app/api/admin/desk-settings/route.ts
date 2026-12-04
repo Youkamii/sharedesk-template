@@ -1,3 +1,4 @@
+import { runWithSpace } from "@/lib/space-context";
 import { NextRequest, NextResponse } from "next/server";
 import { runWithAdmin } from "@/lib/api";
 import {
@@ -21,9 +22,16 @@ import {
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+async function effectiveSettings(inSpace: boolean) {
+  const settings = await getDeskSettings({ fresh: true });
+  if (!inSpace) return settings;
+  const { autoUpdate, autoUpdateTimezone } = await runWithSpace(null, () => getDeskSettings({ fresh: true }));
+  return { ...settings, autoUpdate, autoUpdateTimezone };
+}
+
 export async function GET() {
-  return runWithAdmin({ fresh: true }, async () => {
-    const settings = await getDeskSettings({ fresh: true });
+  return runWithAdmin({ fresh: true }, async ({ space }) => {
+    const settings = await effectiveSettings(!!space?.folderId);
     return NextResponse.json(settings, {
       headers: { "Cache-Control": "no-store" },
     });
@@ -31,7 +39,7 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
-  return runWithAdmin({ fresh: true }, async ({ session }) => {
+  return runWithAdmin({ fresh: true }, async ({ session, space }) => {
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json({ error: "잘못된 요청입니다" }, { status: 400 });
@@ -179,7 +187,17 @@ export async function PATCH(req: NextRequest) {
     }
 
     try {
-      const settings = await setDeskSettings(patch);
+      let settings;
+      if (space?.folderId && patch.autoUpdate !== undefined) {
+        if (Object.keys(patch).some(key => key !== "autoUpdate" && key !== "autoUpdateTimezone")) {
+          return NextResponse.json({ error: "잘못된 요청입니다" }, { status: 400 });
+        }
+        await runWithSpace(null, () => setDeskSettings(patch));
+        settings = await effectiveSettings(true);
+      } else {
+        settings = await setDeskSettings(patch);
+        if (space?.folderId) settings = await effectiveSettings(true);
+      }
       console.info("[admin]", {
         event: "desk-settings-changed",
         settings,

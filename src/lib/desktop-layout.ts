@@ -1,3 +1,4 @@
+import { currentSpaceFolderId } from "@/lib/space-store";
 import { createHash } from "node:crypto";
 import { getAdapter } from "@/lib/storage";
 import {
@@ -72,6 +73,10 @@ class FolderIdentityConflict extends StorageError {
 }
 
 // 같은 서버 인스턴스에서는 폴더별 쓰기를 직렬화하고, 인스턴스 사이는 저장소 CAS로 조정한다.
+function scopedCacheKey(id: string): string {
+  return JSON.stringify([currentSpaceFolderId(), id]);
+}
+
 const writeChains = new Map<string, Promise<void>>();
 
 // 인스턴스 캐시: 마지막으로 읽거나 쓴 레이아웃 파일의 내용+버전.
@@ -219,7 +224,7 @@ async function getFolder(
   adapter: StorageAdapter,
   folderId: string,
 ): Promise<Entry> {
-  const hit = folderCache.get(folderId);
+  const hit = folderCache.get(scopedCacheKey(folderId));
   // Drive id는 다시 쓰이지 않지만 local id는 경로라서 폴더를 지우고 같은 이름으로
   // 다시 만들면 새 파일 시스템 identity가 같은 id를 쓴다. local 항목은 캐시하지
   // 않아 새 layoutKey가 별도 상태 파일과 쓰기 큐를 사용하게 한다.
@@ -230,10 +235,10 @@ async function getFolder(
   ) {
     return hit.entry;
   }
-  if (hit) folderCache.delete(folderId);
+  if (hit) folderCache.delete(scopedCacheKey(folderId));
   const entry = await adapter.getEntry(folderId);
   assertFolder(entry);
-  folderCache.set(folderId, { entry, exp: Date.now() + FOLDER_CACHE_MS });
+  folderCache.set(scopedCacheKey(folderId), { entry, exp: Date.now() + FOLDER_CACHE_MS });
   if (folderCache.size > 500) {
     const now = Date.now();
     for (const [k, v] of folderCache) if (v.exp < now) folderCache.delete(k);
@@ -352,14 +357,14 @@ async function readFileVersioned(
   fileName: string,
   folderKey: string,
 ): Promise<{ file: LayoutFile; version: string | null }> {
-  const cached = fileCache.get(fileName);
+  const cached = fileCache.get(scopedCacheKey(fileName));
   const state = await adapter.readStateVersioned<LayoutFile>(
     fileName,
     cached ? { version: cached.version, value: cached.file } : undefined,
   );
   const file = normalize(state.value, folderKey);
-  if (state.version) fileCache.set(fileName, { file, version: state.version });
-  else fileCache.delete(fileName);
+  if (state.version) fileCache.set(scopedCacheKey(fileName), { file, version: state.version });
+  else fileCache.delete(scopedCacheKey(fileName));
   return { file, version: state.version };
 }
 
@@ -376,8 +381,8 @@ async function casAndCache(
     draft,
     expectedVersion,
   );
-  if (newVersion) fileCache.set(fileName, { file: draft, version: newVersion });
-  else fileCache.delete(fileName);
+  if (newVersion) fileCache.set(scopedCacheKey(fileName), { file: draft, version: newVersion });
+  else fileCache.delete(scopedCacheKey(fileName));
 }
 
 function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -465,7 +470,7 @@ async function getLayoutSnapshotForVerifiedEntries(
       } catch (e) {
         if (e instanceof FolderIdentityConflict) throw e;
         if (!(e instanceof StorageError) || e.code !== "CONFLICT") throw e;
-        fileCache.delete(fileName);
+        fileCache.delete(scopedCacheKey(fileName));
         if (attempt + 1 === MAX_WRITE_ATTEMPTS) {
           throw new StorageError(
             "CONFLICT",
@@ -583,7 +588,7 @@ export async function updateLayout(
       // CAS가 CONFLICT를 돌려주고, 그때 캐시를 비우고 다시 읽는다.
       let before: LayoutFile;
       let storageVersion: string | null;
-      const cached = fileCache.get(fileName);
+      const cached = fileCache.get(scopedCacheKey(fileName));
       const fromCache = cached !== undefined;
       if (cached) {
         before = normalize(cached.file, folder.layoutKey);
@@ -598,7 +603,7 @@ export async function updateLayout(
 
       if (expectedRevision !== undefined && before.rev !== expectedRevision) {
         if (fromCache) {
-          fileCache.delete(fileName);
+          fileCache.delete(scopedCacheKey(fileName));
           continue;
         }
         throw new StorageError(
@@ -626,7 +631,7 @@ export async function updateLayout(
       }
       if (mismatch) {
         if (fromCache) {
-          fileCache.delete(fileName);
+          fileCache.delete(scopedCacheKey(fileName));
           continue;
         }
         throw new StorageError(
@@ -667,7 +672,7 @@ export async function updateLayout(
         return toUnfilteredSnapshot(draft);
       } catch (e) {
         if (!(e instanceof StorageError) || e.code !== "CONFLICT") throw e;
-        fileCache.delete(fileName);
+        fileCache.delete(scopedCacheKey(fileName));
         if (attempt + 1 === MAX_WRITE_ATTEMPTS) {
           throw new StorageError(
             "CONFLICT",

@@ -58,15 +58,15 @@ test("Google 로그인한 신규 사용자는 기간제 1회용 또는 기간 �
     formSource,
     /<form[\s\S]*?action="\/api\/invitations\/code"[\s\S]*?method="post"/,
   );
-  assert.match(formSource, /maxLength=\{96\}/);
+  assert.match(formSource, /maxLength=\{192\}/);
   assert.match(formSource, /name="code"/);
   assert.match(formSource, /autoComplete="off"/);
   assert.match(formSource, /placeholder="XXXX-XXXX-XXXX-XXXX-…"/);
   assert.match(
     apiSource,
-    /const invitation = parseInvitationCode\(await readCode\(req\)\)/,
+    /const invitation = target && parseInvitationCode\(target\.token\)/,
   );
-  assert.match(apiSource, /if \(!invitation\) return redirect\(req, "\/join", "invite_invalid"\)/);
+  assert.match(apiSource, /if \(!target \|\| !invitation\) return redirect\(req, "\/join", "invite_invalid"\)/);
   assert.match(
     apiSource,
     /if \(!redeemed\.ok\) return redirect\(req, "\/join", redeemed\.reason\)/,

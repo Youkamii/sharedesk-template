@@ -1144,7 +1144,11 @@ test("기간제 초대 코드 생성·전환·사용 방식", async () => {
       const pendingCookie = pendingCallback.cookies.get(
         "sharedesk_session",
       )?.value;
+      const pendingClaims = await sessionTokens.openSigned(pendingCookie);
+      assert.ok(pendingClaims?.t === "user" && pendingClaims.sid);
       assert.deepEqual(await auth.resolveIdentity(pendingCookie), {
+        presenceLeaseId: pendingClaims.sid,
+        issuedAtSeconds: pendingClaims.iat,
         userId: "oauth-pending-user",
         email: "oauth-pending@example.com",
         name: "가입 대기 사용자",

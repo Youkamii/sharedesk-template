@@ -1,3 +1,4 @@
+import { runWithSpace } from "@/lib/space-context";
 import { NextRequest, NextResponse } from "next/server";
 import { runWithAdmin } from "@/lib/api";
 import { revokeDrivePermissionsForTargetUser } from "@/lib/drive-shares";
@@ -6,6 +7,8 @@ import {
   UserStatus,
   isAdminEmail,
   listUsers,
+  findUserById,
+  revokeSpaceSessions,
   removeUser,
   revokeDeviceSession,
   revokeSessions,
@@ -28,18 +31,41 @@ async function revokeManagedShares(id: string): Promise<string | null> {
 }
 
 export async function GET() {
-  return runWithAdmin(null, async () => {
+  return runWithAdmin(null, async ({ space }) => {
     const stored = await listUsers();
     // 화면에 보이는 관리자 표시도 환경변수를 따른다 (명단 파일과 어긋나도 환경변수가 우선).
     // 스프레드로 nickname·nicknameHistory(시각 포함)도 그대로 내려간다 —
     // 관리자 화면이 구글 이름과 닉, 닉 변경 기록을 함께 보는 근거 데이터다(#13).
-    const users = stored.map((u) => ({ ...u, isAdmin: isAdminEmail(u.email) }));
+    const accounts = space?.folderId
+      ? new Map((await runWithSpace(null, () => listUsers())).map(user => [user.id, user]))
+      : null;
+    const roster = [...stored];
+    if (accounts) {
+      const ids = new Set(stored.map(user => user.id));
+      for (const account of accounts.values()) {
+        if (account.status === "approved" && isAdminEmail(account.email) && !ids.has(account.id)) {
+          roster.push(account);
+        }
+      }
+    }
+    const users = roster.map(u => {
+      const account = accounts?.get(u.id);
+      return {
+        ...u,
+        nickname: account ? account.nickname : u.nickname,
+        nicknameHistory: account ? account.nicknameHistory : u.nicknameHistory,
+        sessions: account ? account.sessions.filter(device =>
+          !u.revokedSpaceSessions?.includes(device.id) &&
+          Date.parse(device.createdAt) >= u.sessionsValidFrom) : u.sessions,
+        isAdmin: isAdminEmail(u.email),
+      };
+    });
     return NextResponse.json({ users });
   });
 }
 
 export async function POST(req: NextRequest) {
-  return runWithAdmin({ fresh: true }, async () => {
+  return runWithAdmin({ fresh: true }, async ({ space }) => {
     const body = await req.json().catch(() => null);
     const id = typeof body?.id === "string" ? body.id : "";
     const action = typeof body?.action === "string" ? body.action : "";
@@ -59,6 +85,19 @@ export async function POST(req: NextRequest) {
         }
         const warning = await revokeManagedShares(id);
         return NextResponse.json({ user, warning });
+      }
+      if (space?.folderId && (action === "revoke" || action === "revoke-session")) {
+        const device = action === "revoke-session" ? body?.sessionId : undefined;
+        if (action === "revoke-session" && (typeof device !== "string" || !device)) {
+          return NextResponse.json({ error: "잘못된 요청입니다" }, { status: 400 });
+        }
+        const account = await runWithSpace(null, () => findUserById(id, { fresh: true }));
+        const result = account && await revokeSpaceSessions(account, device);
+        if (!result) return NextResponse.json({ error: "없는 사용자입니다" }, { status: 404 });
+        if (!result.revoked) {
+          return NextResponse.json({ error: "이미 끊겼거나 없는 로그인입니다" }, { status: 404 });
+        }
+        return NextResponse.json({ user: result.user });
       }
       if (action === "revoke") {
         const user = await revokeSessions(id);

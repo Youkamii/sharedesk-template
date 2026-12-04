@@ -1,6 +1,8 @@
+import { resolveSpaceSession } from "@/lib/space-context";
+import type { SpaceContext } from "@/lib/space-store";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { COOKIE_NAME, resolveSession } from "@/lib/auth";
+import { COOKIE_NAME } from "@/lib/auth";
 import {
   getPublicFolder,
   publicFolderAccess,
@@ -9,8 +11,6 @@ import {
 } from "@/lib/public-folders";
 import type { Entry } from "@/lib/storage/types";
 
-// 공개 폴더 API 3종(목록·다운로드·업로드)의 공통 판정. 호출자는 본문을
-// runWithSpace(null, ...)로 감싼다 — 공개 폴더는 기본 데스크 전용이다.
 
 /** 미존재·닫힘·범위 밖을 전부 같은 404로 접는다(존재 비노출 관례). */
 export function missing(): NextResponse {
@@ -31,12 +31,14 @@ export function missing(): NextResponse {
  */
 export async function resolveOpenPublicFolder(
   token: string,
+  space: SpaceContext | null,
 ): Promise<{ folder: PublicFolder; target: Entry } | null> {
   const folder = await getPublicFolder(token);
   if (!folder) return null;
   let session = null;
   if (folder.minRole !== null) {
-    session = await resolveSession((await cookies()).get(COOKIE_NAME)?.value);
+    const result = await resolveSpaceSession((await cookies()).get(COOKIE_NAME)?.value, space);
+    if (result.kind === "ok") session = result.session;
   }
   if (publicFolderAccess(folder, session) !== "open") return null;
   const target = await resolvePublicFolderTarget(folder);

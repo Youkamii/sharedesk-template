@@ -21,8 +21,7 @@ export const ROOT_DESKTOP_BASE_BOUNDS: RootDesktopBounds = {
 };
 
 // 사이드바(#11) 손잡이 폭. 아이콘이 피해야 하는 건 닫힌 상태의 손잡이뿐이다 —
-// 열린 패널(232px)까지 비우면 화면 우측이 통째로 못 쓰게 된다. 사이드바는
-// 기본 데스크 전용이라 스페이스에서는 예약하지 않는다(reserveSidebar=false).
+// 열린 패널(232px)까지 비우면 화면 우측이 통째로 못 쓰게 된다.
 const ROOT_SIDEBAR_RESERVED = 20;
 
 // 휴지통 런처(.trashLauncher)는 데스크 우하단에 붙어 있다(right:18, bottom:66,
@@ -335,7 +334,6 @@ export function normalizeRootDesktopLayout(
   entries: readonly RootDesktopEntry[],
   storedPositions: Readonly<Record<string, RootDesktopPlacement>>,
   options: {
-    // 사이드바(#11)는 기본 데스크에만 있다 — 스페이스는 예약하지 않는다.
     reserveSidebar?: boolean;
     // 실제 아이콘 평면 크기. 창 크기를 모르면 기준 창으로 계산한다.
     bounds?: RootDesktopBounds;

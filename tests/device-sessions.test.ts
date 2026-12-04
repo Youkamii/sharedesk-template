@@ -108,6 +108,8 @@ test("기기별 세션을 개별·전체 폐기하고 오래된 명단을 안전
       pending.sessions[0].id,
     );
     assert.deepEqual(await auth.resolveIdentity(pendingToken), {
+      presenceLeaseId: pending.sessions[0].id,
+      issuedAtSeconds: (await tokens.openSigned(pendingToken))?.iat,
       userId: pending.id,
       email: pending.email,
       name: pending.name,

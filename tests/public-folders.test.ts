@@ -382,7 +382,7 @@ test("무세션 공개 업로드는 폴더당 동시 예약이 좁게 묶인다"
   });
 });
 
-test("배선: 공개 라우트는 러너 없이 기본 문맥, 가드·상한·면제 목록이 제자리에 있다", async () => {
+test("배선: 공개 라우트는 토큰의 데스크 문맥, 가드·상한·면제 목록이 제자리에 있다", async () => {
   const read = (relative: string) =>
     readFile(new URL(`../${relative}`, import.meta.url), "utf8");
 
@@ -397,7 +397,7 @@ test("배선: 공개 라우트는 러너 없이 기본 문맥, 가드·상한·�
       /runWithSession|runWithUploadRights|runWithEditRights|runWithAdmin/,
       `${route}는 무세션 공개 라우트다`,
     );
-    assert.match(source, /runWithSpace\(null/, `${route}는 기본 문맥을 명시한다`);
+    assert.match(source, /runWithSpace\(target\.space/, `${route}는 주소의 데스크 문맥을 명시한다`);
   }
   const shared = await read("src/app/api/public-folder/[token]/shared.ts");
   // 재사용 탈취 대조(layoutKey)는 resolvePublicFolderTarget 한 곳으로 모았다.
@@ -516,13 +516,11 @@ test("배선: 관리 API·화면 — admin 러너·identity 비노출·보상 �
     /createFolder\(ROOT_ID, name\)/,
     "등록은 항상 루트에 새 폴더 — 평평 보장이 생성 시점부터 성립",
   );
-  // 공개 폴더 관리는 기본 데스크 전용 — 스페이스 문맥 API 직접 호출을 막는다.
-  assert.match(collection, /denyOutsideMainDesk/, "스페이스 문맥 거부 가드");
+  assert.match(collection, /deskToken\(currentSpaceSlug\(\), folder\.id\)/);
 
   const item = await read("src/app/api/admin/public-folders/[id]/route.ts");
   assert.match(item, /runWithAdmin\(\{ fresh: true \}/);
   assert.match(item, /filesKept: true/, "해제는 파일을 데스크에 남긴다");
-  assert.match(item, /denyOutsideMainDesk/, "PATCH·DELETE도 스페이스 문맥 거부");
   assert.match(
     item,
     /describe\(updated\)/,
@@ -552,13 +550,13 @@ test("관리자는 공개 폴더 화면에서 아이콘을 끌어 배치를 바�
     readFile(new URL(`../${relative}`, import.meta.url), "utf8");
 
   const route = await read("src/app/api/public-folder/[token]/layout/route.ts");
-  assert.match(route, /runWithSpace\(null/, "공개 폴더는 기본 데스크 문맥");
+  assert.match(route, /runWithSpace\(target\.space/, "공개 폴더는 주소의 데스크 문맥");
   assert.match(
     route,
-    /resolveOpenPublicFolder\(token\)/,
+    /resolveOpenPublicFolder\(target\.token, target\.space\)/,
     "공개 3종과 같은 판정(닫힘·죽은 대상은 404)",
   );
-  assert.match(route, /if \(!session\?\.isAdmin\)/, "관리자만 배치를 바꾼다");
+  assert.match(route, /!result\.session\.isAdmin/, "관리자만 배치를 바꾼다");
   assert.match(route, /updateLayout\(/, "데스크 폴더 배치에 저장");
   assert.match(
     route,
@@ -615,8 +613,8 @@ test("배선: 폴더 색·공유 배지·확장자 아이콘 (#14 12·13·14)", 
   assert.match(page, /getFolderColors\(\)/);
   assert.match(
     page,
-    /space === null[\s\S]*?listPublicFolders/,
-    "공유 배지 목록은 기본 데스크 전용",
+    /runWithSpace\(toSpaceContext\(space\), async \(\) =>\s*\(await listPublicFolders/,
+    "현재 데스크의 공유 배지 목록",
   );
 });
 
@@ -639,7 +637,7 @@ test("배선: 사이드바 — 손잡이·공개 폴더 입장·추가기능 메
 
   const route = await read("src/app/api/public-folders/route.ts");
   assert.match(route, /runWithSession\(\{ fresh: true \}/);
-  assert.match(route, /space !== null/, "스페이스 문맥에서는 빈 목록");
+  assert.match(route, /deskToken\(space\?\.slug \?\? null, folder\.id\)/);
   assert.match(
     route,
     /publicFolderAccess\(folder, session, now\) !== "open"/,

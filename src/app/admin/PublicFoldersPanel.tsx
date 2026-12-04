@@ -193,7 +193,7 @@ export default function PublicFoldersPanel({
         ]);
         if (!alive) return;
         if (folderResponse.status === 401 || folderResponse.status === 403) {
-          router.replace("/files");
+          router.replace(apiPath("/files"));
           return;
         }
         const folderBody = (await folderResponse.json().catch(() => null)) as {

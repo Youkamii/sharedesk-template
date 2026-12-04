@@ -1,3 +1,5 @@
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
+import { resolveIdentity } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import {
   COOKIE_NAME,
@@ -98,8 +100,21 @@ export async function POST(req: NextRequest) {
     if (tooManyAttempts(claims.sub)) {
       return redirect(req, "/join", "invite_rate_limited");
     }
-    const invitation = parseInvitationCode(await readCode(req));
-    if (!invitation) return redirect(req, "/join", "invite_invalid");
+    const raw = (await readCode(req))?.trim();
+    const target = raw ? await resolveDeskToken(raw) : null;
+    const invitation = target && parseInvitationCode(target.token);
+    if (!target || !invitation) return redirect(req, "/join", "invite_invalid");
+    if (target.space?.folderId) {
+      const identity = await resolveIdentity(req.cookies.get(COOKIE_NAME)?.value);
+      if (!identity || identity.status === "blocked") return redirect(req, "/pending");
+      const result = await runWithSpace(target.space, () =>
+        redeemInvitationForUser(identity.userId, invitation, undefined, {
+          id: identity.userId, email: identity.email, name: identity.name,
+        }));
+      return result.ok
+        ? redirect(req, "/" + target.space.slug + "/files")
+        : redirect(req, "/join", result.reason);
+    }
     const redeemed = await redeemInvitationForUser(
       claims.sub,
       invitation,

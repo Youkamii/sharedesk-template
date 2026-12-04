@@ -59,6 +59,7 @@ export interface User {
   // 같은 초에 발급·철회가 겹쳐도 즉시 끊을 수 있도록 토큰과 맞춰 보는 값.
   sessionVersion: number;
   sessions: UserSession[];
+  revokedSpaceSessions?: string[];
   // 데스크 표시용 이름. null이면 화면은 구글 이름(name)으로 폴백한다.
   nickname: string | null;
   // 닉 변경 기록 — 최신이 앞, 최대 MAX_NICKNAME_HISTORY개 유지.
@@ -408,6 +409,9 @@ function normalize(raw: unknown): UserFile {
           ? u.sessionVersion
           : 0,
       sessions: normalizeSessions(u.sessions),
+      ...(Array.isArray(u.revokedSpaceSessions) ? {
+        revokedSpaceSessions: u.revokedSpaceSessions.filter(isValidSessionId),
+      } : {}),
       // 닉 도입 전 파일에는 없다 — 없거나 규칙에 어긋나는 값은 null로 읽는다.
       nickname: parseNickname(u.nickname),
       nicknameHistory: normalizeNicknameHistory(u.nicknameHistory),
@@ -890,9 +894,15 @@ export async function redeemInvitationForUser(
   userId: string,
   ref: InvitationTokenRef,
   sessionReference?: UserSessionReference,
+  spaceIdentity?: Pick<User, "id" | "email" | "name">,
 ): Promise<InvitationRedemptionResult> {
   return mutate<InvitationRedemptionResult>((file) => {
-    const user = file.users.find((item) => item.id === userId);
+    let user = file.users.find((item) => item.id === userId);
+    if (!user && spaceIdentity && spaceIdentity.id === userId) {
+      user = newSpaceMember(spaceIdentity, "viewer");
+      user.status = "pending";
+      file.users.push(user);
+    }
     if (!user) return { ok: false, reason: "invite_required" } as const;
     if (user.status === "blocked") {
       return { ok: false, reason: "blocked" } as const;
@@ -1124,6 +1134,7 @@ export async function revokeDeviceSession(
 export async function issueUserSession(
   id: string,
   deviceLabel: string,
+  allowPendingMember = false,
 ): Promise<
   { user: User; session: UserSession } | { error: "limit" } | null
 > {
@@ -1132,7 +1143,7 @@ export async function issueUserSession(
   return mutate(
     (file) => {
       const user = file.users.find((item) => item.id === id);
-      if (!user || user.status !== "approved") return null;
+      if (!user || (user.status !== "approved" && !(allowPendingMember && user.status === "pending"))) return null;
       if (
         label.startsWith(CLI_SESSION_LABEL_PREFIX) &&
         user.sessions.filter(isCliSession).length >= MAX_CLI_SESSIONS
@@ -1181,6 +1192,24 @@ export async function resolveDisplayName(session: {
 // 스페이스 문맥에서 부른다. 정체·세션 유효성은 기본 데스크가 진실 원천이라
 // (space-context.resolveSpaceSession), 여기 레코드는 멤버십과 역할만 뜻한다 —
 // 세션 필드는 기본값으로 두고 아무도 읽지 않는다.
+function newSpaceMember(member: Pick<User, "id" | "email" | "name">, role: UserRole): User {
+  return {
+    id: member.id,
+    email: member.email,
+    name: member.name,
+    status: "approved",
+    role,
+    isAdmin: false,
+    createdAt: new Date().toISOString(),
+    invitationId: null,
+    sessionsValidFrom: 0,
+    sessionVersion: 0,
+    sessions: [],
+    nickname: null,
+    nicknameHistory: [],
+  };
+}
+
 export async function upsertSpaceMember(
   member: { id: string; email: string; name: string },
   role: UserRole,
@@ -1194,22 +1223,34 @@ export async function upsertSpaceMember(
       existing.name = member.name;
       return existing;
     }
-    const created: User = {
-      id: member.id,
-      email: member.email,
-      name: member.name,
-      status: "approved",
-      role,
-      isAdmin: false,
-      createdAt: new Date().toISOString(),
-      invitationId: null,
-      sessionsValidFrom: 0,
-      sessionVersion: 0,
-      sessions: [],
-      nickname: null,
-      nicknameHistory: [],
-    };
+    const created = newSpaceMember(member, role);
     file.users.push(created);
     return created;
+  });
+}
+
+// 로그인 기기는 설치 명단에 있다. 이 명단에는 이 데스크에서 끊은 기기만 둔다.
+export async function revokeSpaceSessions(account: User, sessionId?: string) {
+  return mutate((file) => {
+    const admin = isAdminEmail(account.email);
+    const device = account.sessions.find(item => item.id === sessionId);
+    if (admin && !(device && isCliSession(device))) {
+      throw new Error("관리자 계정의 세션은 끊을 수 없습니다");
+    }
+    let member = file.users.find(item => item.id === account.id);
+    if (!member && admin) {
+      member = newSpaceMember(account, "viewer");
+      file.users.push(member);
+    }
+    if (!member) return null;
+    const activeIds = account.sessions.map(item => item.id);
+    const denied = new Set(member.revokedSpaceSessions);
+    if (sessionId && (!device || denied.has(sessionId))) return { user: member, revoked: false };
+    for (const id of activeIds) {
+      if (!sessionId || id === sessionId) denied.add(id);
+    }
+    member.revokedSpaceSessions = activeIds.filter(id => denied.has(id));
+    if (!sessionId) member.sessionsValidFrom = nowFloorSecond();
+    return { user: member, revoked: true };
   });
 }

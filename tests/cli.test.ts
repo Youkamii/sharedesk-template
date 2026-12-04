@@ -325,7 +325,7 @@ test("CLI 토큰 발급과 화면 배선 (#34)", async () => {
   assert.match(route, /"Cache-Control": "no-store"/);
   // 명단 함수는 승인된 멤버만, 기기 세션 상한(normalizeSessions)을 그대로 탄다.
   assert.match(users, /export async function issueUserSession/);
-  assert.match(users, /user\.status !== "approved"\) return null/);
+  assert.match(users, /!user \|\| \(user\.status !== "approved" && !\(allowPendingMember/);
   // 창: 토큰 입력은 읽기 전용, 사이드바 항목은 손님에게 없다.
   assert.match(dialog, /\/api\/me\/cli-token/);
   assert.match(dialog, /readOnly/);

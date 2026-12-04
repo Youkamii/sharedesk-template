@@ -1,3 +1,4 @@
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
 import { NextRequest } from "next/server";
 import { recordEntryDownloadAfter } from "@/lib/entry-audit";
 import { runWithSpace } from "@/lib/space-context";
@@ -50,8 +51,10 @@ export async function GET(
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params;
-  return runWithSpace(null, async () => {
-    const resolved = await resolveOpenPublicFolder(token);
+  const target = await resolveDeskToken(token);
+  if (!target) return missing();
+  return runWithSpace(target.space, async () => {
+    const resolved = await resolveOpenPublicFolder(target.token, target.space);
     if (!resolved) return missing();
     const id = req.nextUrl.searchParams.get("id");
     if (!id) return missing();

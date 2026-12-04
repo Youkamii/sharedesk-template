@@ -196,6 +196,7 @@ export default function PublicFolderView({
   initialNote,
   initialNoteHash,
   isDeskUser,
+  filesHref,
   isAdmin,
   locale,
 }: {
@@ -206,6 +207,7 @@ export default function PublicFolderView({
   initialNote: string | null;
   initialNoteHash: string | null;
   isDeskUser: boolean;
+  filesHref: string;
   // 관리자만 아이콘을 끌어 배치를 바꾼다(방문자가 보는 위치가 된다).
   isAdmin: boolean;
   locale: Locale;
@@ -715,7 +717,7 @@ export default function PublicFolderView({
             </button>
           )}
           {isDeskUser && (
-            <a href="/files" className={mobileStyles.backButton}>
+            <a href={filesHref} className={mobileStyles.backButton}>
               {t("나가기")}
             </a>
           )}
@@ -1203,7 +1205,7 @@ export default function PublicFolderView({
           )}
           <div className={desktopStyles.userTray}>
             {isDeskUser && (
-              <a href="/files" className={desktopStyles.trayLink}>
+              <a href={filesHref} className={desktopStyles.trayLink}>
                 {t("나가기")}
               </a>
             )}

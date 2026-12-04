@@ -1,5 +1,7 @@
 "use client";
 
+import SpaceAdminView from "./SpaceAdminView";
+import type { AccessibleSpace } from "@/lib/space-access";
 import ShareOutButton from "../ShareOutButton";
 import QrCodeToggle from "../QrCodeToggle";
 
@@ -202,7 +204,12 @@ function formatDuration(minutes: number, t: Translator): string {
   return t("{분}분", { 분: minutes });
 }
 
-export default function AdminView({ locale }: { locale: Locale }) {
+export default function AdminView({ locale, space, hasMemberRoster }: {
+  locale: Locale;
+  space: AccessibleSpace | null;
+  hasMemberRoster: boolean;
+}) {
+  const filesHref = space ? "/" + space.slug + "/files" : "/files";
   const router = useRouter();
   const t = useCallback<Translator>(
     (text, vars) => translate(locale, text, vars),
@@ -271,7 +278,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
         inviteResponse.status === 401 ||
         inviteResponse.status === 403
       ) {
-        router.replace("/files");
+        router.replace(apiPath("/files"));
         return;
       }
       const [userBody, inviteBody] = await Promise.all([
@@ -323,7 +330,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
       })
         .then(async (response) => {
           if (response.status === 401 || response.status === 403) {
-            router.replace("/files");
+            router.replace(apiPath("/files"));
             return null;
           }
           const body = (await response.json().catch(() => null)) as
@@ -365,7 +372,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
       })
         .then(async (response) => {
           if (response.status === 401 || response.status === 403) {
-            router.replace("/files");
+            router.replace(apiPath("/files"));
             return null;
           }
           const body = (await response.json().catch(() => null)) as {
@@ -429,7 +436,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
           signal,
         });
         if (response.status === 401 || response.status === 403) {
-          router.replace("/files");
+          router.replace(apiPath("/files"));
           return;
         }
         const body = (await response.json().catch(() => null)) as
@@ -604,7 +611,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
       })
         .then(async (response) => {
           if (response.status === 401 || response.status === 403) {
-            router.replace("/files");
+            router.replace(apiPath("/files"));
             return;
           }
           const body = (await response.json().catch(() => null)) as {
@@ -643,7 +650,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
         body: JSON.stringify({ confirm: true }),
       });
       if (response.status === 401 || response.status === 403) {
-        router.replace("/files");
+        router.replace(apiPath("/files"));
         return;
       }
       const body = (await response.json().catch(() => null)) as {
@@ -879,7 +886,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
         body: JSON.stringify(patch),
       });
       if (response.status === 401 || response.status === 403) {
-        router.replace("/files");
+        router.replace(apiPath("/files"));
         return;
       }
       const body = (await response.json().catch(() => null)) as {
@@ -974,7 +981,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
         }),
       });
       if (response.status === 401 || response.status === 403) {
-        router.replace("/files");
+        router.replace(apiPath("/files"));
         return "failed";
       }
       const body = (await response.json().catch(() => null)) as {
@@ -1103,7 +1110,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
             <i />
           </span>
           <div>
-            <p className={styles.eyebrow}>SHAREDESK / ADMIN TOOL</p>
+            <p className={styles.eyebrow}>ShareDesk / {space?.name ?? "main"}</p>
             <h1 className={styles.pageTitle}>{t("관리자")}</h1>
           </div>
         </div>
@@ -1136,7 +1143,7 @@ export default function AdminView({ locale }: { locale: Locale }) {
               )}
             </span>
           )}
-          <a href="/files" className={styles.headerLink}>
+          <a href={filesHref} className={styles.headerLink}>
             <span aria-hidden="true">←</span>
             {t("파일로 돌아가기")}
           </a>
@@ -1773,6 +1780,14 @@ export default function AdminView({ locale }: { locale: Locale }) {
             hidden={activeTab !== "settings"}
             className={styles.tabPanel}
           >
+            {space && (
+              <SpaceAdminView
+                locale={locale}
+                space={space}
+                hasMemberRoster={hasMemberRoster}
+                onMembersChanged={() => void load()}
+              />
+            )}
             <section aria-labelledby="locale-title">
               <div className={styles.window}>
                 <header

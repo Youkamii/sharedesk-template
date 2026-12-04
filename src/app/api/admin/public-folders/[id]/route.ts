@@ -6,7 +6,7 @@ import {
   updatePublicFolder,
   type PublicFolderPatch,
 } from "@/lib/public-folders";
-import { denyOutsideMainDesk, describe, parseSettingsPatch } from "../route";
+import { describe, parseSettingsPatch } from "../route";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -29,9 +29,7 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  return runWithAdmin({ fresh: true }, async ({ session, space }) => {
-    const denied = denyOutsideMainDesk(space);
-    if (denied) return denied;
+  return runWithAdmin({ fresh: true }, async ({ session }) => {
     const { id } = await params;
     const body = (await req.json().catch(() => null)) as Record<
       string,
@@ -74,9 +72,7 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  return runWithAdmin({ fresh: true }, async ({ session, space }) => {
-    const denied = denyOutsideMainDesk(space);
-    if (denied) return denied;
+  return runWithAdmin({ fresh: true }, async ({ session }) => {
     const { id } = await params;
     try {
       const removed = await removePublicFolder(id);

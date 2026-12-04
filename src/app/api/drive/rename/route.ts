@@ -6,7 +6,7 @@ import { getAdapter } from "@/lib/storage";
 import { errorResponse, runWithEditRights } from "@/lib/api";
 
 export async function POST(req: NextRequest) {
-  return runWithEditRights({ fresh: true }, async ({ session, space }) => {
+  return runWithEditRights({ fresh: true }, async ({ session }) => {
     const body = await req.json().catch(() => null);
     if (
       !body ||
@@ -18,8 +18,8 @@ export async function POST(req: NextRequest) {
     }
     // 공개 폴더(#10)와 그 조상은 이름을 바꿀 수 없다 — local의 폴더 id는
     // 경로 기반이라 자신이든 부모든 이름이 바뀌면 등록이 끊긴다(#14 15와
-    // 같은 이유). 기본 데스크 문맥에서만 판정.
-    if (space === null && (await holdsRegisteredPublicFolder(body.id))) {
+    // 같은 이유).
+    if (await holdsRegisteredPublicFolder(body.id)) {
       return NextResponse.json(
         { error: "공개 폴더는 이동하거나 이름을 바꿀 수 없습니다" },
         { status: 400 },

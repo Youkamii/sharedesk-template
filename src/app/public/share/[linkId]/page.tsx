@@ -1,3 +1,4 @@
+import { runWithSpace } from "@/lib/space-context";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { LOCALE_COOKIE, resolveEffectiveLocale } from "@/lib/i18n";
@@ -29,7 +30,7 @@ export default async function ShareLandingPage({
   if (!loaded) notFound();
 
   const locale = resolveEffectiveLocale(
-    await getDeskSettingsOrDefault(),
+    await runWithSpace(loaded.space, () => getDeskSettingsOrDefault()),
     cookieStore.get(LOCALE_COOKIE)?.value,
   );
   return (

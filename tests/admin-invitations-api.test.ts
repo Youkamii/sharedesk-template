@@ -138,11 +138,12 @@ test("관리자 화면은 역할 열과 역할 변경 PATCH를 제공한다", as
   assert.match(routeSource, /from "@\/lib\/roles"/);
 });
 
-function session(userId: string): string {
+function session(userId: string, sid?: string): string {
   const body = Buffer.from(
     JSON.stringify({
       t: "user",
       sub: userId,
+      sid,
       iat: Math.floor(Date.now() / 1000),
     }),
     "utf8",
@@ -204,6 +205,7 @@ test("관리자 초대 코드 API 권한과 상태 변경", async (t) => {
       version: 2,
       rev: 1,
       users: [
+        { id: "team-only", email: "team-only@example.com", name: "Team viewer", status: "pending" },
         {
           id: "admin-sub",
           email: "admin@example.com",
@@ -353,12 +355,56 @@ test("관리자 초대 코드 API 권한과 상태 변경", async (t) => {
     assert.doesNotMatch(picker, />(이름 바꾸기|멤버 관리|등록 해제)<\/button>/);
     assert.match(await pageHtml("/team/files"), /href="\/team\/admin"/);
     const admin = await pageHtml("/team/admin");
-    assert.match(admin, /<h1>Team Desk<\/h1>/);
+    assert.match(admin, /<h2>Team Desk<\/h2>/);
+    const mainAdmin = await pageHtml("/admin");
+    for (const tab of ["users", "settings", "activity", "public"]) {
+      assert.ok(admin.includes('id="tab-' + tab + '"'));
+      assert.ok(mainAdmin.includes('id="tab-' + tab + '"'));
+    }
     assert.match(admin, /href="\/team\/files"/);
     for (const label of ["이름 바꾸기", "멤버 관리", "등록 해제"]) {
       assert.ok(admin.includes(`>${label}</button>`), label);
     }
 
+    const json = async (url: string, method = "GET", data?: object) => {
+      const response = await fetch(origin + url, {
+        method, headers, body: data && JSON.stringify(data),
+      });
+      assert.ok(response.ok, url + " " + response.status);
+      return response.json();
+    };
+    const settings = await json("/api/admin/desk-settings");
+    await json("/team/api/admin/desk-settings", "PATCH", { locale: "en" });
+    assert.equal((await json("/team/api/admin/desk-settings")).locale, "en");
+    assert.equal((await json("/api/admin/desk-settings")).locale, settings.locale);
+    const { folder } = await json("/team/api/admin/public-folders", "POST", { name: "Visitor files" });
+    assert.ok(folder.url.startsWith("/public/team."));
+    assert.equal((await fetch(origin + folder.url)).status, 200);
+    assert.equal((await fetch(origin + "/public/" + folder.id)).status, 404);
+    const visitorApi = origin + "/api/public-folder/team." + folder.id;
+    assert.equal((await fetch(visitorApi)).status, 200);
+    assert.equal((await fetch(origin + "/api/public-folder/" + folder.id)).status, 404);
+    assert.ok((await json("/team/api/public-folders")).folders.some((f: { id: string }) => f.id === folder.id));
+
+    const { link } = await json("/team/api/drive/share-link", "POST", { id: folder.folderId, expiresInHours: 1 });
+    const shared = "/api/share/team." + link.linkId;
+    assert.equal((await fetch(origin + shared + "?format=json")).status, 200);
+    assert.equal((await fetch(origin + "/api/share/" + link.linkId + "?format=json")).status, 404);
+    assert.equal((await fetch(origin + "/public/share/team." + link.linkId)).status, 200);
+    const { invitation } = await json("/team/api/admin/invitations", "POST", {
+      usageMode: "once", expiresInMinutes: 60, role: "viewer",
+    });
+    assert.ok(invitation.code.startsWith("team."));
+    const guestHeaders = { Cookie: "sharedesk_session=" + session("team-only"), "Content-Type": "application/json" };
+    const redeemed = await fetch(origin + "/api/invitations/code", {
+      method: "POST", headers: guestHeaders, redirect: "manual",
+      body: JSON.stringify({ code: invitation.code }),
+    });
+    assert.equal(new URL(redeemed.headers.get("location")!, origin).pathname, "/team/files");
+    for (const [path, status] of [["/team/files", 200], ["/spaces", 200], ["/files", 307]] as const) {
+      const response = await fetch(origin + path, { headers: guestHeaders, redirect: "manual" });
+      assert.equal(response.status, status, path);
+    }
     const added = await fetch(`${origin}/api/spaces/team/members`, {
       method: "POST",
       headers,
@@ -371,6 +417,17 @@ test("관리자 초대 코드 API 권한과 상태 변경", async (t) => {
     });
     assert.equal(memberPage.status, 307);
     assert.equal(new URL(memberPage.headers.get("location")!, origin).pathname, "/team/files");
+
+    const device = "member-device-session-0000000000000001";
+    const deviceHeaders = { Cookie: "sharedesk_session=" + session("member-sub", device) };
+    const teamFiles = origin + "/team/api/drive/list";
+    assert.equal((await fetch(teamFiles, { headers: deviceHeaders })).status, 200);
+    const scopedUsers = await json("/team/api/admin/users");
+    assert.ok(scopedUsers.users.some((u: { isAdmin: boolean }) => u.isAdmin));
+    await json("/team/api/admin/users", "POST", { id: "member-sub", action: "revoke-session", sessionId: device });
+    assert.equal((await fetch(teamFiles, { headers: deviceHeaders })).status, 403);
+    assert.equal((await fetch(origin + "/api/drive/list", { headers: deviceHeaders })).status, 200);
+
   });
 
   const listedInvitations = await fetch(`${origin}/api/admin/invitations`, {

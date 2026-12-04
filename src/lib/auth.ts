@@ -35,9 +35,12 @@ export interface SessionInfo {
   role: SessionRole;
   presenceParticipantId: string;
   presenceLeaseId: string;
+  issuedAtSeconds?: number;
 }
 
 export interface IdentityInfo {
+  presenceLeaseId?: string;
+  issuedAtSeconds: number;
   userId: string;
   email: string;
   name: string;
@@ -102,19 +105,21 @@ export async function createKeySession(
 // 반영되어야 하는" 자리에서 쓴다. 파일 API처럼 잦은 호출은 캐시를 그대로 쓴다.
 export async function resolveSession(
   token: string | undefined | null,
-  opts?: { fresh?: boolean },
+  opts?: { fresh?: boolean; allowPendingIdentity?: boolean },
 ): Promise<SessionInfo | null> {
   const claims = await openSigned(token);
   if (!claims) return null;
 
   if (claims.t === "user") {
     const user = await findUserById(claims.sub, opts);
-    if (!user || user.status !== "approved") return null;
+    if (!user || (user.status !== "approved" &&
+      !(opts?.allowPendingIdentity && user.status === "pending"))) return null;
     if (!userClaimsAreCurrent(claims, user)) return null;
     // 관리자 판정은 명단 파일이 아니라 환경변수를 진실 원천으로 삼는다.
     // 저장소의 users.json이 어떤 이유로든 바뀌어도 권한이 따라 올라가지 않는다.
-    const isAdmin = isAdminEmail(user.email);
+    const isAdmin = user.status === "approved" && isAdminEmail(user.email);
     return {
+      issuedAtSeconds: claims.iat,
       userId: user.id,
       email: user.email,
       name: user.name,
@@ -165,7 +170,9 @@ export async function resolveIdentity(
     email: user.email,
     name: user.name,
     status: user.status,
-    isAdmin: isAdminEmail(user.email),
+    presenceLeaseId: claims.sid,
+    issuedAtSeconds: claims.iat,
+    isAdmin: user.status === "approved" && isAdminEmail(user.email),
   };
 }
 

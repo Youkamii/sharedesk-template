@@ -1,3 +1,4 @@
+import { runWithSpace } from "@/lib/space-context";
 import { NextRequest, NextResponse } from "next/server";
 import { runWithAdmin } from "@/lib/api";
 import { passStarGate, starPageUrl } from "@/lib/github-star";
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
     // (passStarGate는 SHAREDESK_GITHUB_TOKEN이 있어야 별을 확인할 수 있어,
     //  토큰 없는 설치에서는 별을 눌러 둔 주인에게도 동의창이 떴다.)
     const body = await request.json().catch(() => null);
-    const settings = await getDeskSettingsOrDefault();
+    const settings = await runWithSpace(null, () => getDeskSettingsOrDefault());
     if (!settings.autoUpdate) {
       const gate = await passStarGate({
         agreed: (body as { star?: unknown } | null)?.star === true,

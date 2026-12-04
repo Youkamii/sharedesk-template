@@ -12,7 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { createApiJson } from "@/lib/client/api-json";
-import { apiPath, spaceSlugFromPathname } from "@/lib/client/api-path";
+import { shareUrl, apiPath, spaceSlugFromPathname } from "@/lib/client/api-path";
 import { errorMessage, isAbortError } from "@/lib/client/errors";
 import {
   folderSeenAt,
@@ -592,7 +592,7 @@ export default function WidgetView({
         body: JSON.stringify({ id: entry.id, expiresInHours: 1 }),
       });
       if (!body.link?.linkId) throw new Error(t("공유 링크를 만들지 못했습니다"));
-      const url = `${window.location.origin}/api/share/${body.link.linkId}`;
+      const url = shareUrl(body.link.linkId);
       try {
         await navigator.clipboard.writeText(url);
         showNotice(t("1시간 공유 링크를 만들어 복사했습니다."));

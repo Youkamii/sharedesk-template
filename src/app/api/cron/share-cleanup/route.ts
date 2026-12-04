@@ -1,6 +1,7 @@
+import { listSpaces } from "@/lib/spaces";
 import { NextRequest, NextResponse } from "next/server";
 import { runWithAdmin } from "@/lib/api";
-import { runWithSpace } from "@/lib/space-context";
+import { runWithSpace, toSpaceContext } from "@/lib/space-context";
 import { cleanupExpiredShareLinks } from "@/lib/share-links";
 
 export const dynamic = "force-dynamic";
@@ -18,9 +19,18 @@ export async function GET(req: NextRequest) {
   const scheduled =
     !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
   if (scheduled) {
-    // 예약 실행은 세션이 없다. 기본 데스크 문맥을 명시한다 — 스페이스의
-    // 만료 링크는 아직 이 경로가 청소하지 못한다(알려진 한계, 인수인계 문서).
-    return runWithSpace(null, () => cleanup());
+    return runWithSpace(null, async () => {
+      const total = await cleanupExpiredShareLinks(100, { sweepOrphans: true });
+      for (const space of await listSpaces()) {
+        if (!space.folderId) continue;
+        const result = await runWithSpace(toSpaceContext(space), () =>
+          cleanupExpiredShareLinks(100, { sweepOrphans: true }));
+        total.expired += result.expired;
+        total.deleted += result.deleted;
+        total.failed += result.failed;
+      }
+      return NextResponse.json(total, { headers: { "Cache-Control": "no-store" } });
+    });
   }
   return runWithAdmin({ fresh: true }, () => cleanup());
 }

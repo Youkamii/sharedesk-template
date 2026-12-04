@@ -34,7 +34,7 @@ function parseLabel(value: unknown): string | null {
 }
 
 export async function POST(req: NextRequest) {
-  return runWithSession({ fresh: true }, async ({ session }) => {
+  return runWithSession({ fresh: true }, async ({ session, space }) => {
     if (session.isGuest) {
       return NextResponse.json(
         { error: "손님 세션은 CLI 토큰을 만들 수 없습니다" },
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
       );
     }
     const issued = await runWithSpace(null, () =>
-      issueUserSession(session.userId, CLI_SESSION_LABEL_PREFIX + label),
+      issueUserSession(session.userId, CLI_SESSION_LABEL_PREFIX + label, !!space?.folderId),
     );
     if (!issued) {
       return NextResponse.json(

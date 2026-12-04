@@ -1,3 +1,5 @@
+import { currentSpaceSlug } from "@/lib/space-store";
+import { deskToken } from "@/lib/desk-token";
 import { NextRequest, NextResponse } from "next/server";
 import { runWithAdmin } from "@/lib/api";
 import { createInvitationCode } from "@/lib/invite-token";
@@ -39,7 +41,7 @@ function toSummary(invitation: Invitation) {
         : invitation.active
           ? ("active" as const)
           : ("inactive" as const),
-    code,
+    code: code && deskToken(currentSpaceSlug(), code),
   };
 }
 

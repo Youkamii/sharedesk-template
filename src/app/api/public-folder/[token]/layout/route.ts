@@ -1,12 +1,13 @@
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { COOKIE_NAME, resolveSession } from "@/lib/auth";
+import { COOKIE_NAME } from "@/lib/auth";
 import {
   getFolderListingWithLayout,
   getLayoutSnapshot,
   updateLayout,
 } from "@/lib/desktop-layout";
-import { runWithSpace } from "@/lib/space-context";
+import { runWithSpace, resolveSpaceSession } from "@/lib/space-context";
 import { errorResponse } from "@/lib/api";
 import { missing, resolveOpenPublicFolder } from "../shared";
 
@@ -23,13 +24,13 @@ export async function PATCH(
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params;
-  return runWithSpace(null, async () => {
-    const resolved = await resolveOpenPublicFolder(token);
+  const target = await resolveDeskToken(token);
+  if (!target) return missing();
+  return runWithSpace(target.space, async () => {
+    const resolved = await resolveOpenPublicFolder(target.token, target.space);
     if (!resolved) return missing();
-    const session = await resolveSession(
-      (await cookies()).get(COOKIE_NAME)?.value,
-    );
-    if (!session?.isAdmin) {
+    const result = await resolveSpaceSession((await cookies()).get(COOKIE_NAME)?.value, target.space);
+    if (result.kind !== "ok" || !result.session.isAdmin) {
       return NextResponse.json(
         { error: "관리자만 배치를 바꿀 수 있습니다" },
         { status: 403, headers: { "Cache-Control": "no-store" } },
@@ -77,7 +78,7 @@ export async function PATCH(
             y: body.y as number,
           },
         ],
-        session.userId,
+        result.session.userId,
         resolved.target.layoutKey,
       );
       // GET과 같은 꼴(entry id 재키잉)로 돌려줘 화면이 그대로 바꿔 끼운다.

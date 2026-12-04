@@ -9,7 +9,7 @@ import { getAdapter } from "@/lib/storage";
 import { errorResponse, runWithEditRights } from "@/lib/api";
 
 export async function POST(req: NextRequest) {
-  return runWithEditRights({ fresh: true }, async ({ session, space }) => {
+  return runWithEditRights({ fresh: true }, async ({ session }) => {
     const body = await req.json().catch(() => null);
     if (
       !body ||
@@ -21,27 +21,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "잘못된 요청입니다" }, { status: 400 });
     }
     try {
-      // 공개 폴더(#10) 가드 — 기본 데스크 문맥에서만 판정한다.
+      // 공개 폴더(#10) 가드.
       // (a) 공개 폴더 자신은 옮길 수 없다: local의 폴더 id는 경로 기반이라
       //     옮기면 등록이 끊긴다. (b) 폴더를 공개 폴더 안으로 옮기면 평평
       //     유지가 깨진다 — 파일 이동은 허용(기존 파일을 공개하는 통로).
-      if (space === null) {
-        // 자신뿐 아니라 조상도 막는다 — 부모를 옮기면 하위 공개 폴더의
-        // 경로 기반 id가 통째로 끊긴다(#14 15와 같은 이유).
-        if (await holdsRegisteredPublicFolder(body.id)) {
+      // 자신뿐 아니라 조상도 막는다 — 부모를 옮기면 하위 공개 폴더의
+      // 경로 기반 id가 통째로 끊긴다(#14 15와 같은 이유).
+      if (await holdsRegisteredPublicFolder(body.id)) {
+        return NextResponse.json(
+          { error: "공개 폴더는 이동하거나 이름을 바꿀 수 없습니다" },
+          { status: 400 },
+        );
+      }
+      if (await isRegisteredPublicFolder(body.targetFolderId)) {
+        const moving = await getAdapter().getEntry(body.id);
+        if (moving.isFolder) {
           return NextResponse.json(
-            { error: "공개 폴더는 이동하거나 이름을 바꿀 수 없습니다" },
+            { error: "공개 폴더에는 하위 폴더를 만들 수 없습니다" },
             { status: 400 },
           );
-        }
-        if (await isRegisteredPublicFolder(body.targetFolderId)) {
-          const moving = await getAdapter().getEntry(body.id);
-          if (moving.isFolder) {
-            return NextResponse.json(
-              { error: "공개 폴더에는 하위 폴더를 만들 수 없습니다" },
-              { status: 400 },
-            );
-          }
         }
       }
       const entry = await getAdapter().move(

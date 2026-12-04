@@ -1,6 +1,6 @@
 "use client";
 
-import { apiPath } from "@/lib/client/api-path";
+import { shareUrl, apiPath } from "@/lib/client/api-path";
 import ShareOutButton from "../ShareOutButton";
 import QrCodeToggle from "../QrCodeToggle";
 import {
@@ -47,10 +47,6 @@ type Props = {
   onNotice: (message: string) => void;
   onActivate: () => void;
 };
-
-function shareUrl(linkId: string): string {
-  return `${window.location.origin}/api/share/${linkId}`;
-}
 
 
 function isShareLink(value: unknown): value is ShareLink {

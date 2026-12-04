@@ -2,12 +2,11 @@ import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { COOKIE_NAME, resolveIdentity } from "@/lib/auth";
 import { LOCALE_COOKIE, resolveEffectiveLocale } from "@/lib/i18n";
-import { resolveSpaceSession, runWithSpace } from "@/lib/space-context";
+import { resolveSpaceSession, runWithSpace, toSpaceContext } from "@/lib/space-context";
 import { SPACE_HEADER } from "@/lib/space-slug";
 import { getSpace } from "@/lib/spaces";
 import { getDeskSettingsOrDefault } from "@/lib/users";
 import AdminView from "./AdminView";
-import SpaceAdminView from "./SpaceAdminView";
 
 export default async function AdminPage() {
   const cookieStore = await cookies();
@@ -21,7 +20,7 @@ export default async function AdminPage() {
   if (claimed && !space) notFound();
 
   const locale = resolveEffectiveLocale(
-    await runWithSpace(null, () => getDeskSettingsOrDefault()),
+    await runWithSpace(toSpaceContext(space), () => getDeskSettingsOrDefault()),
     cookieStore.get(LOCALE_COOKIE)?.value,
   );
   const result = await resolveSpaceSession(token, space, { fresh: true });
@@ -37,15 +36,12 @@ export default async function AdminPage() {
   }
   if (result.kind === "not-member") redirect("/files");
   if (!result.session.isAdmin) redirect(space ? `/${space.slug}/files` : "/files");
-  if (space) {
-    return (
-      <SpaceAdminView
-        key={space.slug}
-        locale={locale}
-        space={{ slug: space.slug, name: space.name }}
-        hasMemberRoster={space.folderId !== null}
-      />
-    );
-  }
-  return <AdminView locale={locale} />;
+  return (
+    <AdminView
+      key={space?.slug ?? ""}
+      locale={locale}
+      space={space ? { slug: space.slug, name: space.name } : null}
+      hasMemberRoster={!!space?.folderId}
+    />
+  );
 }

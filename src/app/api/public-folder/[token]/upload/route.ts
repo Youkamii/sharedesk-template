@@ -1,3 +1,4 @@
+import { resolveDeskToken } from "@/lib/resolve-desk-token";
 import { NextRequest, NextResponse } from "next/server";
 import { recordActivityAfter } from "@/lib/activity";
 import { errorResponse } from "@/lib/api";
@@ -43,14 +44,16 @@ export async function POST(
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params;
-  return runWithSpace(null, async () => {
+  const target = await resolveDeskToken(token);
+  if (!target) return missing();
+  return runWithSpace(target.space, async () => {
     if (tooManyAttempts(clientIp(req))) {
       return NextResponse.json(
         { error: "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요" },
         { status: 429, headers: { "Cache-Control": "no-store" } },
       );
     }
-    const resolved = await resolveOpenPublicFolder(token);
+    const resolved = await resolveOpenPublicFolder(target.token, target.space);
     if (!resolved) return missing();
     if (!req.body) {
       return NextResponse.json({ error: "본문이 없습니다" }, { status: 400 });

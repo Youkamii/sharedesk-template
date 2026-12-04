@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import type { Locale } from "@/lib/i18n";
 import { ROLE_LABELS, USER_ROLES, type UserRole } from "@/lib/roles";
 import type { AccessibleSpace } from "@/lib/space-access";
@@ -21,16 +20,19 @@ interface BaseUser {
   email: string;
   name: string;
   status: string;
+  isAdmin: boolean;
 }
 
 export default function SpaceAdminView({
   locale,
   space,
   hasMemberRoster,
+  onMembersChanged,
 }: {
   locale: Locale;
   space: AccessibleSpace;
   hasMemberRoster: boolean;
+  onMembersChanged: () => void;
 }) {
   const { router, t, apiJson, run, busy, error } = useSpaceActions(locale);
   const [renaming, setRenaming] = useState(false);
@@ -60,137 +62,123 @@ export default function SpaceAdminView({
   }
 
   return (
-    <main className={styles.screen}>
-      <section className={styles.window}>
-        <header className={styles.titlebar}>
-          <strong>ShareDesk</strong>
-          <span>{t("관리자")}</span>
-        </header>
-        <div className={styles.body}>
-          <div className={styles.deskHeading}>
-            <h1>{space.name}</h1>
-            <span className={styles.deskAddress}>/{space.slug}</span>
-          </div>
-          {error && <p role="alert" className={styles.error}>{error}</p>}
-          <div className={styles.adminRow}>
-            {renaming ? (
+    <section aria-label={space.name}>
+      <h2>{space.name}</h2>
+      {error && <p role="alert" className={styles.error}>{error}</p>}
+      <div className={styles.adminRow}>
+        {renaming ? (
+          <>
+            <input
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+              maxLength={40}
+              className={styles.input}
+              aria-label={t("이름")}
+            />
+            <button
+              type="button"
+              className={styles.pixelButton}
+              disabled={busy || !renameValue.trim()}
+              onClick={() => void rename()}
+            >
+              {t("저장")}
+            </button>
+            <button
+              type="button"
+              className={styles.pixelButton}
+              onClick={() => {
+                setRenaming(false);
+                setRenameValue(space.name);
+              }}
+            >
+              {t("취소")}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={styles.pixelButton}
+              onClick={() => {
+                setRenameValue(space.name);
+                setRenaming(true);
+              }}
+            >
+              {t("이름 바꾸기")}
+            </button>
+            {hasMemberRoster && (
+              <button
+                type="button"
+                className={styles.pixelButton}
+                aria-expanded={membersOpen}
+                onClick={() => setMembersOpen((current) => !current)}
+              >
+                {t("멤버 관리")}
+              </button>
+            )}
+            {confirmingDelete ? (
               <>
-                <input
-                  value={renameValue}
-                  onChange={(event) => setRenameValue(event.target.value)}
-                  maxLength={40}
-                  className={styles.input}
-                  aria-label={t("이름")}
-                />
+                <span className={styles.confirmText}>
+                  {t("정말 해제할까요?")}
+                </span>
                 <button
                   type="button"
-                  className={styles.pixelButton}
-                  disabled={busy || !renameValue.trim()}
-                  onClick={() => void rename()}
+                  className={`${styles.pixelButton} ${styles.dangerButton}`}
+                  disabled={busy}
+                  onClick={() => void removeRegistration()}
                 >
-                  {t("저장")}
+                  {t("등록 해제")}
                 </button>
                 <button
                   type="button"
                   className={styles.pixelButton}
-                  onClick={() => {
-                    setRenaming(false);
-                    setRenameValue(space.name);
-                  }}
+                  onClick={() => setConfirmingDelete(false)}
                 >
                   {t("취소")}
                 </button>
               </>
             ) : (
-              <>
-                <button
-                  type="button"
-                  className={styles.pixelButton}
-                  onClick={() => {
-                    setRenameValue(space.name);
-                    setRenaming(true);
-                  }}
-                >
-                  {t("이름 바꾸기")}
-                </button>
-                {hasMemberRoster && (
-                  <button
-                    type="button"
-                    className={styles.pixelButton}
-                    aria-expanded={membersOpen}
-                    onClick={() => setMembersOpen((current) => !current)}
-                  >
-                    {t("멤버 관리")}
-                  </button>
-                )}
-                {confirmingDelete ? (
-                  <>
-                    <span className={styles.confirmText}>
-                      {t("정말 해제할까요?")}
-                    </span>
-                    <button
-                      type="button"
-                      className={`${styles.pixelButton} ${styles.dangerButton}`}
-                      disabled={busy}
-                      onClick={() => void removeRegistration()}
-                    >
-                      {t("등록 해제")}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.pixelButton}
-                      onClick={() => setConfirmingDelete(false)}
-                    >
-                      {t("취소")}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className={`${styles.pixelButton} ${styles.dangerButton}`}
-                    onClick={() => setConfirmingDelete(true)}
-                  >
-                    {t("등록 해제")}
-                  </button>
-                )}
-              </>
+              <button
+                type="button"
+                className={`${styles.pixelButton} ${styles.dangerButton}`}
+                onClick={() => setConfirmingDelete(true)}
+              >
+                {t("등록 해제")}
+              </button>
             )}
-          </div>
-          {confirmingDelete && (
-            <div className={styles.adminRow}>
-              <p className={styles.muted}>
-                {t("등록만 해제하며 파일은 저장소에 남습니다.")}
-              </p>
-            </div>
-          )}
-          {membersOpen && (
-            <SpaceMembersPanel
-              slug={space.slug}
-              t={t}
-              busy={busy}
-              run={run}
-              apiJson={apiJson}
-            />
-          )}
-          <div className={styles.footerRow}>
-            <Link href={`/${space.slug}/files`} className={styles.pixelButton}>
-              {t("파일로 돌아가기")}
-            </Link>
-          </div>
+          </>
+        )}
+      </div>
+      {confirmingDelete && (
+        <div className={styles.adminRow}>
+          <p className={styles.muted}>
+            {t("등록만 해제하며 파일은 저장소에 남습니다.")}
+          </p>
         </div>
-      </section>
-    </main>
+      )}
+      {membersOpen && (
+        <SpaceMembersPanel
+          slug={space.slug}
+          onMembersChanged={onMembersChanged}
+          t={t}
+          busy={busy}
+          run={run}
+          apiJson={apiJson}
+        />
+      )}
+    </section>
   );
 }
 
 // 스페이스 멤버 명단. 기본 데스크의 승인된 사용자만 후보로 보여 준다.
 function SpaceMembersPanel({
   slug,
+  onMembersChanged,
   t,
   busy,
   run,
   apiJson,
-}: SpaceActions & { slug: string }) {
+}: SpaceActions & { slug: string; onMembersChanged: () => void }) {
   const [members, setMembers] = useState<SpaceMember[] | null>(null);
   const [candidates, setCandidates] = useState<BaseUser[]>([]);
   const [addUserId, setAddUserId] = useState("");
@@ -206,7 +194,7 @@ function SpaceMembersPanel({
       apiJson<{ users: BaseUser[] }>("/api/admin/users", { cache: "no-store" }),
     ]);
     setMembers(memberBody.members);
-    setCandidates(userBody.users.filter((user) => user.status === "approved"));
+    setCandidates(userBody.users.filter((user) => user.status === "approved" && !user.isAdmin));
   }, [apiJson, slug]);
 
   useEffect(() => {
@@ -250,6 +238,7 @@ function SpaceMembersPanel({
                       { method: "DELETE" },
                     );
                     await reload();
+                    onMembersChanged();
                   })
                 }
               >
@@ -299,6 +288,7 @@ function SpaceMembersPanel({
               });
               setAddUserId("");
               await reload();
+              onMembersChanged();
             })
           }
         >

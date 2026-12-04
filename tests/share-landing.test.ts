@@ -717,7 +717,7 @@ test("배선: 받기 화면 페이지는 링크 라우트와 같은 입구·가�
   ]);
 
   // 같은 입구·같은 범위 가드·기본 데스크 문맥(불러오기 모듈), 없으면 notFound.
-  assert.match(loader, /runWithSpace\(null,/);
+  assert.match(loader, /runWithSpace\(target\.space,/);
   assert.match(loader, /resolveShareLink\(/);
   assert.match(loader, /isWithin\(/);
   assert.match(page, /loadShareLanding\(/);
@@ -735,7 +735,7 @@ test("배선: 받기 화면 페이지는 링크 라우트와 같은 입구·가�
   // 라우트: 저장소를 읽기 전에 브라우저 요청을 화면으로 보낸다.
   const redirectAt = route.indexOf("wantsShareLanding(req.headers.get(\"accept\")");
   assert.ok(redirectAt > 0);
-  assert.ok(redirectAt < route.indexOf("await resolveShareLink(linkId)"));
+  assert.ok(redirectAt < route.indexOf("await resolveShareLink(target.token)"));
   assert.match(route, /status: 302/);
   // 미리보기는 두 갈래(폴더 안 파일·파일 링크) 모두 내려받기 기록보다 먼저 돌아간다.
   const previewCalls = [...route.matchAll(/return previewResponse\(/g)].map((m) => m.index!);

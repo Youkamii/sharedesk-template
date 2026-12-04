@@ -8,7 +8,7 @@ import {
 } from "@/lib/space-store";
 import { type Space } from "@/lib/spaces";
 import { resolveUserRole } from "@/lib/roles";
-import { findUserById } from "@/lib/users";
+import { findUserById, type User } from "@/lib/users";
 
 // 스페이스 멤버십 판정. 요청 헤더를 읽어 문맥을 세우는 쪽은 api.ts의 러너
 // (runWithSession 계열)다 — 러너가 스페이스를 해석해 이 판정을 부른 뒤, 요청
@@ -25,6 +25,18 @@ export function toSpaceContext(
   space: Pick<Space, "slug" | "folderId"> | null,
 ): SpaceContext | null {
   return space ? { slug: space.slug, folderId: space.folderId } : null;
+}
+
+export function spaceMemberAllowsSession(
+  member: User | null,
+  account: { isAdmin: boolean; presenceLeaseId?: string; issuedAtSeconds?: number },
+): boolean {
+  if (member && account.presenceLeaseId &&
+      member.revokedSpaceSessions?.includes(account.presenceLeaseId)) return false;
+  if (account.isAdmin) return true;
+  if (!member || member.status !== "approved") return false;
+  return account.issuedAtSeconds === undefined ||
+    account.issuedAtSeconds * 1000 >= member.sessionsValidFrom;
 }
 
 export type SpaceSessionResult =
@@ -51,28 +63,29 @@ export type SpaceSessionResult =
  */
 export async function resolveSpaceSession(
   token: string | undefined,
-  space: Pick<Space, "slug" | "folderId"> | null,
+  space: SpaceContext | null,
   options?: { fresh?: boolean },
 ): Promise<SpaceSessionResult> {
   // 정체·세션 유효성은 언제나 기본 데스크에서 판정한다.
-  const base = await runWithSpace(null, () => resolveSession(token, options));
+  const base = await runWithSpace(null, () => resolveSession(token, {
+    ...options,
+    allowPendingIdentity: space !== null && space.folderId !== null,
+  }));
   if (!base) return { kind: "unauthenticated" };
   if (!space) return { kind: "ok", session: base };
-
-  // ADMIN_EMAILS 관리자는 어느 스페이스에도 들어간다.
-  if (base.isAdmin) return { kind: "ok", session: base };
 
   // 손님(접속 키)은 기본 데스크 전용이다 — 스페이스 명단에 존재할 수 없다.
   if (base.isGuest) return { kind: "not-member" };
 
   // 일반 사용자: 이 스페이스 명단에 approved로 있어야 한다. 역할은 이 명단의
   // 것 — 같은 사람이 스페이스마다 다른 역할을 가질 수 있다.
-  const member = await runWithSpace(toSpaceContext(space), () =>
+  const member = await runWithSpace(space, () =>
     findUserById(base.userId, { fresh: options?.fresh }),
   );
-  if (!member || member.status !== "approved") return { kind: "not-member" };
+  if (!spaceMemberAllowsSession(member, base)) return { kind: "not-member" };
+  if (base.isAdmin) return { kind: "ok", session: base };
   return {
     kind: "ok",
-    session: { ...base, role: resolveUserRole(member.role) },
+    session: { ...base, role: resolveUserRole(member?.role) },
   };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { apiPath } from "@/lib/client/api-path";
+import { shareUrl, apiPath } from "@/lib/client/api-path";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LOCALE_BCP47, translate, type Locale } from "@/lib/i18n";
@@ -102,7 +102,7 @@ export default function ShareLinksWindow({
   }, [load, linksRevision]);
 
   async function copy(link: ShareLink) {
-    const url = `${window.location.origin}/api/share/${link.linkId}`;
+    const url = shareUrl(link.linkId);
     try {
       await navigator.clipboard.writeText(url);
       onNotice(t("공유 링크를 복사했습니다."));
@@ -210,7 +210,7 @@ export default function ShareLinksWindow({
                     {t("복사")}
                   </button>
                   <ShareOutButton
-                    url={`${window.location.origin}/api/share/${link.linkId}`}
+                    url={shareUrl(link.linkId)}
                     title={link.name}
                     label={t("공유")}
                     onOutcome={(outcome) => {
@@ -218,13 +218,13 @@ export default function ShareLinksWindow({
                         onNotice(t("공유 링크를 복사했습니다."));
                       } else if (outcome === "manual") {
                         onNotice(
-                          `${window.location.origin}/api/share/${link.linkId}`,
+                          shareUrl(link.linkId),
                         );
                       }
                     }}
                   />
                   <QrCodeToggle
-                    value={`${window.location.origin}/api/share/${link.linkId}`}
+                    value={shareUrl(link.linkId)}
                     label="QR"
                     closeLabel={t("닫기")}
                   />

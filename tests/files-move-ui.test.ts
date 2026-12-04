@@ -1703,7 +1703,7 @@ test("외부 공유 링크는 수정 가능 역할의 파일에서만 열리고 
   assert.match(filesView, /\{allowEdit && shareLinkEntry && \(/);
   // 서버 관리 API를 쓰고, 공개 URL 형식을 만든다.
   assert.match(dialog, /\/api\/drive\/share-link/);
-  assert.match(dialog, /\/api\/share\/\$\{linkId\}/);
+  assert.match(dialog, /writeText\(shareUrl\(linkId\)\)/);
   // 복사(클립보드 실패 시 직접 선택 안내)와 링크 취소가 있다.
   assert.match(dialog, /navigator\.clipboard\.writeText/);
   assert.match(dialog, /아래 주소를 직접 선택해 복사해 주세요/);

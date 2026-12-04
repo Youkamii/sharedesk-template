@@ -56,7 +56,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  return runWithEditRights({ fresh: true }, async ({ session, space }) => {
+  return runWithEditRights({ fresh: true }, async ({ session }) => {
     const body = await req.json().catch(() => null);
     const action = body?.action;
     if (action !== "restore" && action !== "purge" && action !== "empty") {
@@ -83,10 +83,9 @@ export async function POST(req: NextRequest) {
         // 네 번째 쓰기 경로다. 복원 대상이 **폴더**인데 목적지가 등록된 공개
         // 폴더 안이면(원래 부모가 그 사이 공개 폴더가 됐다) 루트로 빼내
         // "공개 폴더엔 하위 폴더가 없다"를 지킨다 — 데이터는 잃지 않는다.
-        // 파일 복원은 공개 폴더 안이 정상이므로 건드리지 않는다. 기본 데스크
-        // 문맥에서만 검사한다(등록부는 기본 데스크 전용).
+        // 파일 복원은 공개 폴더 안이 정상이므로 건드리지 않는다.
         let restored = entry;
-        if (space === null && entry.isFolder && entry.version) {
+        if (entry.isFolder && entry.version) {
           for (const folder of await listPublicFolders()) {
             // 죽은 등록(대상이 지워졌거나 교체됨)은 건너뛴다 — folderId
             // 문자열이 우연히 새 일반 폴더와 겹쳐도 오이동하지 않는다.
