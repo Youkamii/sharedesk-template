@@ -4,7 +4,13 @@ import {
   type PublicFolder,
 } from "@/lib/public-folders";
 import { getAdapter } from "@/lib/storage";
-import { StorageError, type Entry, type StorageUsage } from "@/lib/storage/types";
+import { currentSpaceFolderId } from "@/lib/space-store";
+import {
+  StorageError,
+  type Entry,
+  type StateRead,
+  type StorageUsage,
+} from "@/lib/storage/types";
 import { getDeskSettings, type DeskSettings } from "@/lib/users";
 
 const FILE = "upload-reservations.json";
@@ -48,6 +54,34 @@ interface ReservationFile {
   // 겹쳐 새 업로드가 "이미 완료 처리"로 오인된다(#10 리뷰). identity는
   // 재생성 시 달라지므로 정확히 "같은 물리 파일의 이중 완료"만 막는다.
   completedUploads: Array<{ fileId: string; expiresAt: string }>;
+}
+
+// 예약 장부의 마지막 값(#42). 저장소는 버전만 확인해 그대로면 본문을 다시 보내지
+// 않는다. 값이 옳은지는 늘 저장소의 버전이 정하므로 오래된 캐시도 안전하다.
+const ledgers = new Map<string, { version: string; value: ReservationFile }>();
+
+async function readLedger(): Promise<StateRead<ReservationFile>> {
+  const key = currentSpaceFolderId() ?? "";
+  const state = await getAdapter().readStateVersioned<ReservationFile>(
+    FILE,
+    ledgers.get(key),
+  );
+  if (state.version && state.value) {
+    ledgers.set(key, { version: state.version, value: state.value });
+  }
+  return state;
+}
+
+async function writeLedger(
+  value: ReservationFile,
+  expectedVersion: string | null,
+): Promise<void> {
+  const version = await getAdapter().compareAndSwapState(
+    FILE,
+    value,
+    expectedVersion,
+  );
+  if (version) ledgers.set(currentSpaceFolderId() ?? "", { version, value });
 }
 
 export interface StorageStatus extends StorageUsage {
@@ -124,10 +158,10 @@ function reservationTtl(transport: UploadReservation["transport"]): number {
 // 공개 폴더의 폴더별 상한 판정. 초과 사유 문구를 돌려주고, 통과면 null.
 // reserveUpload의 CAS 루프 안에서 시도마다 호출된다.
 async function publicFolderLimitError(
-  adapter: ReturnType<typeof getAdapter>,
+  listChildren: () => Promise<Entry[]>,
   folder: PublicFolder,
   reservations: UploadReservation[],
-  input: { parentId: string; userId: string },
+  input: { userId: string },
   size: number,
 ): Promise<string | null> {
   // 합산 스코프는 등록 id — parentId 문자열이 아니라 폴더 실체 기준이라
@@ -147,7 +181,7 @@ async function publicFolderLimitError(
     }
   }
   if (folder.maxFiles === null && folder.maxTotalBytes === null) return null;
-  const children = await adapter.list(input.parentId);
+  const children = await listChildren();
   if (folder.maxFiles !== null) {
     const usedFiles = children.filter((child) => !child.isFolder).length;
     if (usedFiles + parentReservations.length + 1 > folder.maxFiles) {
@@ -192,6 +226,18 @@ function validateSize(
   return bytes;
 }
 
+async function readUsage(measure = true) {
+  const state = await readLedger();
+  const usedBytes = measure
+    ? (await getAdapter().getStorageUsage()).deskUsedBytes
+    : 0;
+  return { state, usedBytes };
+}
+
+export type UploadReserveResult =
+  | { ok: true; id: string | null }
+  | { ok: false; error: StorageError };
+
 export async function reserveUpload(input: {
   userId: string;
   parentId: string;
@@ -200,116 +246,187 @@ export async function reserveUpload(input: {
   transport: UploadReservation["transport"];
   enforceMaxUpload?: boolean;
 }): Promise<string | null> {
-  const settings = await getDeskSettings({ fresh: true });
-  const size = validateSize(
-    input.size,
-    settings,
-    input.enforceMaxUpload !== false,
-  );
-  // 저장 어댑터(assertUserName)는 이름을 trim해 저장한다 — 예약에도 같은
-  // 형태를 담아야 완료 검사(entry.name 대조)가 앞뒤 공백 때문에 저장 성공
-  // 후 409를 내는 일이 없다(#10 리뷰).
-  const name = input.name.trim();
+  const [result] = await reserveUploads({ ...input, files: [input] });
+  if (!result.ok) throw result.error;
+  return result.id;
+}
 
+/**
+ * 여러 파일을 장부 쓰기 한 번으로 예약한다(#42). 파일마다 따로 예약하면 상태 읽기·
+ * 용량 집계·쓰기를 파일 수만큼 되풀이한다. 한도에 걸린 파일만 거부하고 나머지는
+ * 예약하며, 결과는 files와 같은 순서다.
+ */
+export async function reserveUploads(input: {
+  userId: string;
+  files: Array<{ parentId: string; name: string; size: unknown }>;
+  transport: UploadReservation["transport"];
+  enforceMaxUpload?: boolean;
+}): Promise<UploadReserveResult[]> {
   // 공개 폴더(#10)의 폴더별 상한은 여기서 무조건 집행한다 — 외부인 공개
   // 라우트든 멤버의 기존 업로드 라우트든 같은 parentId면 같은 계약이다.
   // (drive/content의 .txt 증가분 예약은 parentId가 파일 id라 여기 걸리지
   // 않는다 — 총 용량 판정은 그 라우트가 목적 폴더를 찾아 직접 한다.)
-  const publicFolder = await publicFolderAtFolderId(input.parentId);
-  if (publicFolder?.maxFileBytes != null && size > publicFolder.maxFileBytes) {
-    throw new StorageError(
-      "CONFLICT",
-      "공개 폴더의 파일 크기 한도를 넘었습니다",
-    );
-  }
+  const parentIds = [...new Set(input.files.map((file) => file.parentId))];
+  // 장부를 쓰던 데스크면 설정을 읽는 동안 장부와 사용량도 미리 읽는다. 장부 버전을
+  // 사용량보다 먼저 읽는 순서는 같아서, 그 사이의 변화는 아래 CAS가 걸러 낸다.
+  let early = ledgers.has(currentSpaceFolderId() ?? "") ? readUsage() : null;
+  early?.catch(() => undefined);
+  const [settings, folders] = await Promise.all([
+    getDeskSettings({ fresh: true }),
+    Promise.all(parentIds.map((id) => publicFolderAtFolderId(id))),
+  ]);
+  const publicFolders = new Map(
+    parentIds.map((id, index) => [id, folders[index]] as const),
+  );
 
-  // 데스크 한도도 폴더 상한도 없으면 예약할 것이 없다. 공개 폴더는 상한이
-  // 전부 비어 있어도 예약을 만들어 동시 업로드 남용(아래 폴더당 상한)을
-  // 계속 추적한다.
-  if (settings.deskStorageLimitBytes === null && !publicFolder) return null;
+  const results: UploadReserveResult[] = input.files.map(() => ({
+    ok: true,
+    id: null,
+  }));
+  const wanted: Array<{
+    index: number;
+    parentId: string;
+    name: string;
+    size: number;
+    publicFolder: PublicFolder | null;
+  }> = [];
+  input.files.forEach((file, index) => {
+    const publicFolder = publicFolders.get(file.parentId) ?? null;
+    try {
+      const size = validateSize(
+        file.size,
+        settings,
+        input.enforceMaxUpload !== false,
+      );
+      if (
+        publicFolder?.maxFileBytes != null &&
+        size > publicFolder.maxFileBytes
+      ) {
+        throw new StorageError(
+          "CONFLICT",
+          "공개 폴더의 파일 크기 한도를 넘었습니다",
+        );
+      }
+      // 데스크 한도도 폴더 상한도 없으면 예약할 것이 없다. 공개 폴더는 상한이
+      // 전부 비어 있어도 예약을 만들어 동시 업로드 남용(아래 폴더당 상한)을
+      // 계속 추적한다.
+      if (settings.deskStorageLimitBytes === null && !publicFolder) return;
+      wanted.push({
+        index,
+        parentId: file.parentId,
+        // 저장 어댑터(assertUserName)는 이름을 trim해 저장한다 — 예약에도 같은
+        // 형태를 담아야 완료 검사(entry.name 대조)가 앞뒤 공백 때문에 저장 성공
+        // 후 409를 내는 일이 없다(#10 리뷰).
+        name: file.name.trim(),
+        size,
+        publicFolder,
+      });
+    } catch (error) {
+      if (!(error instanceof StorageError)) throw error;
+      results[index] = { ok: false, error };
+    }
+  });
+  if (wanted.length === 0) return results;
 
   const adapter = getAdapter();
   let lastError: unknown = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     // 예약 장부를 먼저 읽고 실제 사용량을 확인한 뒤 그 버전으로 CAS한다.
     // 사이에 다른 업로드가 예약을 끝내면 CAS가 충돌해 새 사용량부터 다시 읽는다.
-    const state = await adapter.readStateVersioned<ReservationFile>(FILE);
+    const { state, usedBytes } = await (early ??
+      readUsage(settings.deskStorageLimitBytes !== null));
+    early = null;
     const file = normalize(state.value);
-    if (settings.deskStorageLimitBytes !== null) {
-      const usage = await adapter.getStorageUsage();
-      const reservedBytes = file.reservations.reduce(
-        (total, reservation) => total + reservation.size,
-        0,
-      );
-      if (
-        usage.deskUsedBytes + reservedBytes + size >
-        settings.deskStorageLimitBytes
-      ) {
-        const confirmed =
-          await adapter.readStateVersioned<ReservationFile>(FILE);
-        if (confirmed.version !== state.version) continue;
-        throw new StorageError(
-          "CONFLICT",
-          "이 데스크에 남은 저장 용량이 부족합니다",
+    // 폴더 사용량은 매 시도마다 다시 실측한다(직계 합산 — 평평 유지
+    // 전제). 데스크 전역 판정과 같은 원자성: 다른 업로드가 예약을
+    // 끝내면 장부 CAS가 충돌해 새 실측부터 다시 읽는다. upload 완료와
+    // finish 사이의 한순간은 파일·예약이 이중으로 세어질 수 있는데,
+    // 상한을 넘겨 통과시키는 방향이 아니라 일시적으로 더 엄격해지는
+    // 방향이라 그대로 둔다.
+    const children = new Map<string, Promise<Entry[]>>();
+    const listChildren = (parentId: string) => {
+      const known = children.get(parentId);
+      if (known) return known;
+      const listing = adapter.list(parentId);
+      children.set(parentId, listing);
+      return listing;
+    };
+    // 앞 파일의 예약을 더해 가며 판정한다 — 묶음 전체가 한도를 넘지 못한다.
+    const reservations = [...file.reservations];
+    const attemptResults = new Map<number, UploadReserveResult>();
+    let rejectedAny = false;
+    for (const item of wanted) {
+      let rejected: string | null = null;
+      if (settings.deskStorageLimitBytes !== null) {
+        const reservedBytes = reservations.reduce(
+          (total, reservation) => total + reservation.size,
+          0,
+        );
+        if (
+          usedBytes + reservedBytes + item.size >
+          settings.deskStorageLimitBytes
+        ) {
+          rejected = "이 데스크에 남은 저장 용량이 부족합니다";
+        }
+      }
+      if (!rejected && item.publicFolder) {
+        rejected = await publicFolderLimitError(
+          () => listChildren(item.parentId),
+          item.publicFolder,
+          reservations,
+          input,
+          item.size,
         );
       }
-    }
-    if (publicFolder) {
-      // 폴더 사용량은 매 시도마다 다시 실측한다(직계 합산 — 평평 유지
-      // 전제). 데스크 전역 판정과 같은 원자성: 다른 업로드가 예약을
-      // 끝내면 장부 CAS가 충돌해 새 실측부터 다시 읽는다. upload 완료와
-      // finish 사이의 한순간은 파일·예약이 이중으로 세어질 수 있는데,
-      // 상한을 넘겨 통과시키는 방향이 아니라 일시적으로 더 엄격해지는
-      // 방향이라 그대로 둔다.
-      const rejected = await publicFolderLimitError(
-        adapter,
-        publicFolder,
-        file.reservations,
-        input,
-        size,
-      );
+      if (!rejected && reservations.length >= MAX_RESERVATIONS) {
+        rejected = "진행 중인 업로드가 너무 많습니다. 잠시 후 다시 시도해 주세요";
+      }
       if (rejected) {
-        const confirmed =
-          await adapter.readStateVersioned<ReservationFile>(FILE);
-        if (confirmed.version !== state.version) continue;
-        throw new StorageError("CONFLICT", rejected);
+        rejectedAny = true;
+        attemptResults.set(item.index, {
+          ok: false,
+          error: new StorageError("CONFLICT", rejected),
+        });
+        continue;
+      }
+      const id = randomUUID();
+      reservations.push({
+        id,
+        userId: input.userId,
+        parentId: item.parentId,
+        publicFolderId: item.publicFolder?.id ?? null,
+        name: item.name,
+        size: item.size,
+        transport: input.transport,
+        claimedAt: null,
+        expiresAt: new Date(
+          Date.now() + reservationTtl(input.transport),
+        ).toISOString(),
+        createdAt: new Date().toISOString(),
+      });
+      attemptResults.set(item.index, { ok: true, id });
+    }
+    // 거부는 판정하는 동안 장부가 그대로였을 때만 확정한다.
+    if (rejectedAny && (await readLedger()).version !== state.version) {
+      lastError = null;
+      continue;
+    }
+    if (reservations.length > file.reservations.length) {
+      try {
+        await writeLedger(
+          { version: 3, reservations, completedUploads: file.completedUploads },
+          state.version,
+        );
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof StorageError) || error.code !== "CONFLICT") {
+          throw error;
+        }
+        continue;
       }
     }
-    if (file.reservations.length >= MAX_RESERVATIONS) {
-      throw new StorageError(
-        "CONFLICT",
-        "진행 중인 업로드가 너무 많습니다. 잠시 후 다시 시도해 주세요",
-      );
-    }
-    const id = randomUUID();
-    const next: ReservationFile = {
-      version: 3,
-      reservations: [
-        ...file.reservations,
-        {
-          id,
-          userId: input.userId,
-          parentId: input.parentId,
-          publicFolderId: publicFolder?.id ?? null,
-          name,
-          size,
-          transport: input.transport,
-          claimedAt: null,
-          expiresAt: new Date(
-            Date.now() + reservationTtl(input.transport),
-          ).toISOString(),
-          createdAt: new Date().toISOString(),
-        },
-      ],
-      completedUploads: file.completedUploads,
-    };
-    try {
-      await adapter.compareAndSwapState(FILE, next, state.version);
-      return id;
-    } catch (error) {
-      lastError = error;
-      if (!(error instanceof StorageError) || error.code !== "CONFLICT") throw error;
-    }
+    for (const [index, result] of attemptResults) results[index] = result;
+    return results;
   }
   throw lastError ?? new StorageError("CONFLICT", "업로드를 다시 시도해 주세요");
 }
@@ -324,9 +441,8 @@ export async function claimUploadReservation(
     transport: UploadReservation["transport"];
   },
 ): Promise<UploadReservation | null> {
-  const adapter = getAdapter();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const state = await adapter.readStateVersioned<ReservationFile>(FILE);
+    const state = await readLedger();
     const file = normalize(state.value);
     const reservation = file.reservations.find(
       (item) => item.id === id && item.userId === userId,
@@ -350,8 +466,7 @@ export async function claimUploadReservation(
       ).toISOString(),
     };
     try {
-      await adapter.compareAndSwapState(
-        FILE,
+      await writeLedger(
         {
           version: 3,
           reservations: file.reservations.map((item) =>
@@ -375,9 +490,8 @@ export async function renewUploadReservation(
   id: string,
   userId: string,
 ): Promise<boolean> {
-  const adapter = getAdapter();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const state = await adapter.readStateVersioned<ReservationFile>(FILE);
+    const state = await readLedger();
     const file = normalize(state.value);
     const reservation = file.reservations.find(
       (item) =>
@@ -388,8 +502,7 @@ export async function renewUploadReservation(
     );
     if (!reservation) return false;
     try {
-      await adapter.compareAndSwapState(
-        FILE,
+      await writeLedger(
         {
           version: 3,
           reservations: file.reservations.map((item) =>
@@ -420,12 +533,22 @@ export async function getUploadReservation(
   id: string,
   userId: string,
 ): Promise<UploadReservation | null> {
-  if (!id) return null;
-  const state = await getAdapter().readState<ReservationFile>(FILE);
-  return (
-    normalize(state).reservations.find(
-      (reservation) => reservation.id === id && reservation.userId === userId,
-    ) ?? null
+  return (await getUploadReservations([id], userId)).get(id) ?? null;
+}
+
+export async function getUploadReservations(
+  ids: string[],
+  userId: string,
+): Promise<Map<string, UploadReservation>> {
+  const wanted = new Set(ids.filter(Boolean));
+  if (wanted.size === 0) return new Map();
+  return new Map(
+    normalize((await readLedger()).value)
+      .reservations.filter(
+        (reservation) =>
+          wanted.has(reservation.id) && reservation.userId === userId,
+      )
+      .map((reservation) => [reservation.id, reservation]),
   );
 }
 
@@ -436,60 +559,77 @@ export async function finishUploadReservation(
   options: { ignoreEntryName?: boolean } = {},
 ): Promise<boolean> {
   if (!id) return true;
-  const adapter = getAdapter();
+  const [result] = await finishUploadReservations([{ id, entry }], userId, options);
+  if (result instanceof StorageError) throw result;
+  return result;
+}
+
+/**
+ * 여러 예약을 장부 쓰기 한 번으로 마친다(#42). 결과는 items와 같은 순서 —
+ * true 완료, false 예약 없음, StorageError 파일이 예약과 맞지 않음.
+ * unclaimedOnly: 다른 요청이 이미 선점한 예약은 없는 것으로 본다.
+ */
+export async function finishUploadReservations(
+  items: Array<{ id: string; entry?: Entry }>,
+  userId: string,
+  options: { ignoreEntryName?: boolean; unclaimedOnly?: boolean } = {},
+): Promise<Array<boolean | StorageError>> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const state = await adapter.readStateVersioned<ReservationFile>(FILE);
+    const state = await readLedger();
     const file = normalize(state.value);
-    const reservation = file.reservations.find(
-      (item) => item.id === id && item.userId === userId,
-    );
-    if (!reservation) return false;
-    if (entry) {
-      if (
-        entry.isFolder ||
-        entry.size === null ||
-        entry.size !== reservation.size ||
-        (options.ignoreEntryName !== true && entry.name !== reservation.name)
-      ) {
-        throw new StorageError(
-          "CONFLICT",
-          "업로드된 파일 정보가 일치하지 않습니다",
-        );
+    let { reservations, completedUploads } = file;
+    const results = items.map(({ id, entry }): boolean | StorageError => {
+      const reservation = reservations.find(
+        (item) =>
+          item.id === id &&
+          item.userId === userId &&
+          (options.unclaimedOnly !== true || item.claimedAt === null),
+      );
+      if (!reservation) return false;
+      if (entry) {
+        if (
+          entry.isFolder ||
+          entry.size === null ||
+          entry.size !== reservation.size ||
+          (options.ignoreEntryName !== true && entry.name !== reservation.name)
+        ) {
+          return new StorageError(
+            "CONFLICT",
+            "업로드된 파일 정보가 일치하지 않습니다",
+          );
+        }
+        if (
+          completedUploads.some(
+            (completed) => completed.fileId === entry.layoutKey,
+          )
+        ) {
+          return new StorageError(
+            "CONFLICT",
+            "이미 완료 처리한 업로드 파일입니다",
+          );
+        }
+        completedUploads = [
+          ...completedUploads,
+          {
+            // 경로 기반 id가 아니라 파일 identity — 같은 이름으로 다시
+            // 올린 새 파일이 옛 완료 기록에 걸리지 않는다.
+            fileId: entry.layoutKey,
+            expiresAt: new Date(
+              Date.now() + DIRECT_RESERVATION_TTL_MS,
+            ).toISOString(),
+          },
+        ].slice(-MAX_COMPLETED_UPLOADS);
       }
-      if (
-        file.completedUploads.some(
-          (completed) => completed.fileId === entry.layoutKey,
-        )
-      ) {
-        throw new StorageError(
-          "CONFLICT",
-          "이미 완료 처리한 업로드 파일입니다",
-        );
-      }
-    }
+      reservations = reservations.filter((item) => item.id !== id);
+      return true;
+    });
+    if (!results.includes(true)) return results;
     try {
-      await adapter.compareAndSwapState(
-        FILE,
-        {
-          version: 3,
-          reservations: file.reservations.filter((item) => item.id !== id),
-          completedUploads: entry
-            ? [
-                ...file.completedUploads,
-                {
-                  // 경로 기반 id가 아니라 파일 identity — 같은 이름으로 다시
-                  // 올린 새 파일이 옛 완료 기록에 걸리지 않는다.
-                  fileId: entry.layoutKey,
-                  expiresAt: new Date(
-                    Date.now() + DIRECT_RESERVATION_TTL_MS,
-                  ).toISOString(),
-                },
-              ].slice(-MAX_COMPLETED_UPLOADS)
-            : file.completedUploads,
-        } satisfies ReservationFile,
+      await writeLedger(
+        { version: 3, reservations, completedUploads },
         state.version,
       );
-      return true;
+      return results;
     } catch (error) {
       if (!(error instanceof StorageError) || error.code !== "CONFLICT") throw error;
     }

@@ -1,0 +1,35 @@
+/* 파일 썸네일(#41) — 픽셀 아이콘과 같은 자리·같은 크기를 쓴다. */
+.frame {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  line-height: 0;
+  /* 선택·끌기·우클릭은 언제나 바깥 아이콘 버튼이 받는다. */
+  pointer-events: none;
+}
+
+.image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #f4e7c5;
+  border: 2px solid #10172b;
+  opacity: 0;
+}
+
+.image[data-ready="true"] { opacity: 1; }
+
+.play {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  display: grid;
+  width: 1.8em;
+  height: 1.8em;
+  place-items: center;
+  color: #fff4d2;
+  background: #10172b;
+  line-height: 1;
+}

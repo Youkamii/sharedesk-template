@@ -376,14 +376,23 @@ export async function recordEntryUpload(
   actor: EntryActor,
   options: { onlyIfUnrecorded?: boolean } = {},
 ): Promise<void> {
+  const apply = uploadChange(entry, actor, options);
+  if (apply) await mutate(entry.layoutKey, apply);
+}
+
+function uploadChange(
+  entry: EntryTarget,
+  actor: EntryActor,
+  options: { onlyIfUnrecorded?: boolean },
+): ((audit: EntryAudit) => EntryAudit) | null {
   const by = cleanName(actor.name);
-  if (!by) return;
+  if (!by) return null;
   const at = new Date().toISOString();
   const byId = cleanActorId(actor.userId);
   const name = cleanName(entry.name, MAX_ENTRY_NAME_LENGTH);
   // 같은 자리에 다시 올리면 마지막에 올린 사람이 주인이다 — 앞서 손님이
   // 올렸던 표시와 앞 주인의 id도 함께 지운다. 올린 것은 언제나 파일이다.
-  await mutate(entry.layoutKey, (audit) => {
+  return (audit) => {
     if (
       options.onlyIfUnrecorded &&
       (audit.uploadedBy !== undefined || audit.uploadedByGuest === true)
@@ -397,6 +406,44 @@ export async function recordEntryUpload(
       ...(byId ? { uploadedById: byId } : {}),
       ...(name ? { name } : {}),
     };
+  };
+}
+
+export async function recordEntryUploads(
+  uploads: Array<{ entry: EntryTarget; onlyIfUnrecorded?: boolean }>,
+  actor: EntryActor,
+): Promise<void> {
+  const changes = uploads.flatMap(({ entry, onlyIfUnrecorded }) => {
+    const apply = uploadChange(entry, actor, { onlyIfUnrecorded });
+    return apply &&
+      entry.layoutKey &&
+      entry.layoutKey.length <= MAX_KEY_LENGTH
+      ? [{ key: entry.layoutKey, apply }]
+      : [];
+  });
+  if (changes.length === 0) return;
+  await writeQueue(async () => {
+    const adapter = getAdapter();
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const state = await adapter.readStateVersioned<EntryAuditFile>(FILE);
+      const file = normalize(state.value);
+      let changed = false;
+      for (const { key, apply } of changes) {
+        const base = file.entries[key] ?? {};
+        const next = apply(base);
+        if (next === base) continue;
+        file.entries[key] = next;
+        evictOverflow(file.entries, key);
+        changed = true;
+      }
+      if (!changed) return;
+      try {
+        await adapter.compareAndSwapState(FILE, file, state.version);
+        return;
+      } catch {
+        // 다른 인스턴스와 겹쳤다. 다시 읽고 시도한다.
+      }
+    }
   });
 }
 
@@ -515,6 +562,19 @@ export function recordEntryUploadAfter(
   const target = copyTarget(entry);
   const who = copyActor(actor);
   bestEffort(() => recordEntryUpload(target, who, options));
+}
+
+// 묶음 업로드(#42) — 항목마다 장부를 읽고 쓰지 않게 한 번에 남긴다.
+export function recordEntryUploadsAfter(
+  uploads: Array<{ entry: EntryTarget; onlyIfUnrecorded?: boolean }>,
+  actor: EntryActor,
+) {
+  const targets = uploads.map(({ entry, onlyIfUnrecorded }) => ({
+    entry: copyTarget(entry),
+    onlyIfUnrecorded,
+  }));
+  const who = copyActor(actor);
+  bestEffort(() => recordEntryUploads(targets, who));
 }
 
 export function recordEntryGuestUploadAfter(

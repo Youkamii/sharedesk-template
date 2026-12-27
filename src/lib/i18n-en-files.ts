@@ -299,6 +299,15 @@ export const EN_FILES: Record<string, string> = {
   "다운로드에 실패했습니다": "Download failed",
   "다운로드를 시작하지 못했습니다": "Couldn't start the download",
 
+  // 업로드 목록(#42)
+  "업로드 목록": "Uploads",
+  "업로드 목록 닫기": "Close uploads",
+  "올리는 중 {percent}%": "Uploading {percent}%",
+  "마무리 중": "Finishing",
+  "업로드 실패": "Upload failed",
+  "전체 업로드 진행률": "Overall upload progress",
+  "업로드 {done}/{total}": "Uploads {done}/{total}",
+  "외 {count}개": "{count} more",
   // 동시 다운로드 목록
   "다운로드 목록": "Downloads",
   "다운로드 목록 닫기": "Close downloads",

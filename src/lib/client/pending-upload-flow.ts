@@ -10,6 +10,7 @@ import {
   startUploadReservationHeartbeat,
   uploadResumable,
 } from "@/lib/client/transfer";
+import { UPLOAD_BATCH_SIZE } from "@/lib/upload-batch-size";
 
 // HTTP 오류는 status를 붙인 Error로 전달한다.
 export type PendingUploadPoster = (path: string, body: unknown) => Promise<unknown>;
@@ -31,7 +32,8 @@ export type PendingUploadFlow = {
     record: PendingUpload,
     file: File,
     onProgress: UploadProgress,
-    options: { persist: boolean },
+    // onTransferred: 바이트를 다 보냈고 완료 처리만 남았을 때.
+    options: { persist: boolean; onTransferred?: () => void },
   ): Promise<string | null>;
   isTrusted(record: PendingUpload): boolean;
   checkReservation(record: PendingUpload): Promise<"ok" | "reservation-expired">;
@@ -42,14 +44,64 @@ export function pendingUploadContext(pathname: string, userEmail: string): strin
   return `${spaceSlugFromPathname(pathname) ?? ""}:${userEmail}`;
 }
 
+type UploadCompletion = { reservationId: string; fileId: string };
+
+// 앞 알림이 오가는 동안 끝난 파일을 모아 다음 한 번에 보낸다. 서버의 예약 장부는
+// 한 번에 하나씩만 고칠 수 있어, 따로 보내면 서로 충돌하며 되풀이한다.
+function batchCompletions(post: PendingUploadPoster) {
+  const waiting: Array<{
+    upload: UploadCompletion;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }> = [];
+  let sending = false;
+
+  async function flush() {
+    if (sending) return;
+    sending = true;
+    while (waiting.length > 0) {
+      const jobs = waiting.splice(0, UPLOAD_BATCH_SIZE);
+      try {
+        if (jobs.length === 1) {
+          await post("/api/drive/upload-complete", jobs[0].upload);
+          jobs[0].resolve();
+          continue;
+        }
+        const { results } = (await post("/api/drive/upload-complete", {
+          uploads: jobs.map((job) => job.upload),
+        })) as { results: Array<{ error?: string; status?: number }> };
+        jobs.forEach((job, index) => {
+          const { error, status } = results[index];
+          if (error === undefined) job.resolve();
+          else job.reject(Object.assign(new Error(error), { status }));
+        });
+      } catch (error) {
+        for (const job of jobs) job.reject(error);
+      }
+    }
+    sending = false;
+  }
+
+  return (upload: UploadCompletion) =>
+    new Promise<void>((resolve, reject) => {
+      waiting.push({ upload, resolve, reject });
+      void flush();
+    });
+}
+
 export function createPendingUploadFlow(deps: {
   store: PendingUploadStore;
   post: PendingUploadPoster;
   onRecordsChange: (update: (current: PendingUpload[]) => PendingUpload[]) => void;
   xhrFactory?: () => XMLHttpRequest;
   startHeartbeat?: typeof startUploadReservationHeartbeat;
+  // 여러 파일이 잇달아 끝나면 완료 알림을 묶어 보낸다(#42).
+  batchCompletions?: boolean;
 }): PendingUploadFlow {
   const { store, post, onRecordsChange, xhrFactory, startHeartbeat = startUploadReservationHeartbeat } = deps;
+  const postCompletion = deps.batchCompletions
+    ? batchCompletions(post)
+    : (upload: UploadCompletion) => post("/api/drive/upload-complete", upload);
   let context = "";
 
   async function saveProgress(record: PendingUpload, uploadedBytes: number) {
@@ -72,7 +124,7 @@ export function createPendingUploadFlow(deps: {
     if (persist) await saveProgress(record, record.size);
     if (record.reservationId && fileId) {
       try {
-        await post("/api/drive/upload-complete", {
+        await postCompletion({
           reservationId: record.reservationId,
           fileId,
         });
@@ -90,7 +142,12 @@ export function createPendingUploadFlow(deps: {
     record: PendingUpload,
     file: File,
     onProgress: UploadProgress,
-    options: { verifyOffset: boolean; startOffset: number; persist: boolean },
+    options: {
+      verifyOffset: boolean;
+      startOffset: number;
+      persist: boolean;
+      onTransferred?: () => void;
+    },
   ) {
     const stopHeartbeat = startHeartbeat(record.reservationId ?? undefined);
     try {
@@ -103,6 +160,7 @@ export function createPendingUploadFlow(deps: {
         onChunkSent: options.persist ? (offset) => saveProgress(record, offset) : undefined,
         xhrFactory,
       });
+      options.onTransferred?.();
       await complete(record, result.fileId, options.persist);
       return result.fileId;
     } finally {
@@ -151,6 +209,7 @@ export function createPendingUploadFlow(deps: {
           verifyOffset: false,
           startOffset: 0,
           persist: options.persist,
+          onTransferred: options.onTransferred,
         });
       } catch (error) {
         if (!options.persist) throw error;

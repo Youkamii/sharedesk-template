@@ -91,6 +91,14 @@ import {
   type PendingUpload,
 } from "@/lib/client/pending-uploads";
 import {
+  createUploadQueue,
+  proxyUploadPath,
+  requestUploadSessions,
+  uploadIsActive,
+  uploadSummary,
+  type UploadItem,
+} from "@/lib/client/upload-queue";
+import {
   moveRootDesktopGroup,
   normalizeRootDesktopLayout,
   rootDesktopBoundsForViewport,
@@ -162,7 +170,9 @@ import {
 import { canEdit, canUpload, type SessionRole } from "@/lib/roles";
 import { widgetDownloadTarget } from "@/lib/widget-download";
 import LanguageMenu from "../LanguageToggle";
+import EntryThumbnail from "./EntryThumbnail";
 import PixelFileIcon from "./PixelFileIcon";
+import UploadPanel from "./UploadPanel";
 import ShareDialog from "./ShareDialog";
 import ShareLinkDialog from "./ShareLinkDialog";
 import CliTokenDialog from "./CliTokenDialog";
@@ -1152,6 +1162,15 @@ export default function FilesView({
   const [activeTransfers, setActiveTransfers] = useState<TransferProgress[]>([]);
   const [downloadItems, setDownloadItems] = useState<DownloadItem[]>([]);
   const [downloadPanelOpen, setDownloadPanelOpen] = useState(false);
+  const [uploadQueue] = useState(() => createUploadQueue());
+  const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
+  const uploadItemsRef = useRef<UploadItem[]>([]);
+  const [uploadPanelOpen, setUploadPanelOpen] = useState(false);
+  const uploadRefreshRef = useRef<{ folders: Set<string>; timer: number | null }>({
+    folders: new Set(),
+    timer: null,
+  });
+  const transferPaintTimerRef = useRef<number | null>(null);
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const [resumePanelOpen, setResumePanelOpen] = useState(false);
 
@@ -1672,7 +1691,15 @@ export default function FilesView({
       const isNew = !activeTransfersRef.current.has(transfer.id);
       if (isNew) transferStartedAtRef.current.set(transfer.id, Date.now());
       activeTransfersRef.current.set(transfer.id, transfer);
-      setActiveTransfers([...activeTransfersRef.current.values()]);
+      if (isNew) {
+        setActiveTransfers([...activeTransfersRef.current.values()]);
+      } else if (transferPaintTimerRef.current === null) {
+        // 진행 이벤트는 파일마다 초당 수십 번 온다 — 큰 화면을 그때마다 다시 그리지 않는다(#42).
+        transferPaintTimerRef.current = window.setTimeout(() => {
+          transferPaintTimerRef.current = null;
+          setActiveTransfers([...activeTransfersRef.current.values()]);
+        }, 100);
+      }
       if (isNew) {
         void refreshPresence();
         return;
@@ -1760,7 +1787,7 @@ export default function FilesView({
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       const hasActiveUpload = [...activeTransfersRef.current.values()].some(
         (transfer) => transfer.kind === "upload",
-      );
+      ) || uploadItemsRef.current.some(uploadIsActive);
       if (!activePreviewDiscardReason() && !hasActiveUpload) return;
       event.preventDefault();
       event.returnValue = "";
@@ -1768,6 +1795,21 @@ export default function FilesView({
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, []);
+
+  // 모두 잘 올라갔으면 목록이 스스로 물러난다. 실패가 있으면 남아서 다시 시도를 기다린다.
+  const uploadsAllDone =
+    uploadPanelOpen &&
+    uploadItems.length > 0 &&
+    uploadItems.every((item) => item.status === "done");
+  useEffect(() => {
+    if (!uploadsAllDone) return;
+    const timer = window.setTimeout(() => {
+      setUploadPanelOpen(false);
+      uploadItemsRef.current = [];
+      setUploadItems([]);
+    }, 3_000);
+    return () => window.clearTimeout(timer);
+  }, [uploadsAllDone]);
 
   useEffect(() => {
     setClock(new Date());
@@ -2472,6 +2514,7 @@ export default function FilesView({
         body: JSON.stringify(body),
       }),
       onRecordsChange: setPendingUploads,
+      batchCompletions: true,
     });
     flow.setContext(pendingUploadContext(window.location.pathname, userEmail));
     void (async () => {
@@ -6989,12 +7032,12 @@ export default function FilesView({
     }
   }
 
-  async function resumePendingUpload(record: PendingUpload, file: File) {
-    if (!allowUpload || activeTransfersRef.current.has(record.id)) return;
+  async function resumePendingUpload(record: PendingUpload, file: File): Promise<boolean> {
+    if (!allowUpload || activeTransfersRef.current.has(record.id)) return false;
     const flow = pendingUploadFlowRef.current!;
     if (!flow.isTrusted(record)) {
       await flow.remove(record.id).catch(() => undefined);
-      return;
+      return false;
     }
     const updateTransfer = (transferred: number, total: number) => {
       reportTransferProgress({
@@ -7012,7 +7055,7 @@ export default function FilesView({
         setNotice(t("업로드 예약이 만료되어 처음부터 다시 올려야 합니다 · {name}", {
           name: record.name,
         }));
-        return;
+        return false;
       }
       markOwnUpload(await flow.resume(record, file, updateTransfer), null);
       // 전송하는 동안 창이 닫혔을 수도 있으므로 현재 창 목록을 확인한다.
@@ -7023,8 +7066,10 @@ export default function FilesView({
         await refreshScope(ROOT_SCOPE);
       }
       setNotice(t("{name} 업로드를 이어받아 완료했습니다", { name: record.name }));
+      return true;
     } catch (error) {
       setNotice(t(errorMessage(error, t("업로드에 실패했습니다"))));
+      return false;
     } finally {
       reportTransferProgress(null, record.id);
     }
@@ -7036,9 +7081,14 @@ export default function FilesView({
     if (id) updateNewBadges((state) => rememberOwnUpload(state, id, at));
   }
 
-  async function uploadOne(file: File, folderId: string) {
+  // prepared: 묶음 업로드(#42)가 이미 받아 둔 세션. 없으면 여기서 하나를 받는다.
+  async function uploadOne(
+    file: File,
+    folderId: string,
+    prepared?: { id: string; session: UploadSession; onTransferred: () => void },
+  ) {
     const mimeType = file.type || "application/octet-stream";
-    const transferId = crypto.randomUUID();
+    const transferId = prepared?.id ?? crypto.randomUUID();
     const updateTransfer = (transferred: number, total: number) => {
       reportTransferProgress({
         id: transferId,
@@ -7050,7 +7100,7 @@ export default function FilesView({
     };
     updateTransfer(0, file.size);
     try {
-      const session = await apiJson<UploadSession>(apiPath("/api/drive/upload-session"), {
+      const session = prepared?.session ?? await apiJson<UploadSession>(apiPath("/api/drive/upload-session"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -7070,15 +7120,15 @@ export default function FilesView({
           parentId: folderId,
           file,
         });
-        const uploadedId = await flow.uploadDirect(record, file, updateTransfer, { persist: true });
+        const uploadedId = await flow.uploadDirect(record, file, updateTransfer, {
+          persist: true,
+          onTransferred: prepared?.onTransferred,
+        });
         markOwnUpload(uploadedId, null);
         return uploadedId;
       }
-      const reservationQuery = session.reservationId
-        ? `&reservationId=${encodeURIComponent(session.reservationId)}`
-        : "";
       const response = await uploadWithProgress(
-        apiPath(`/api/drive/upload?parentId=${encodeURIComponent(folderId)}&name=${encodeURIComponent(file.name)}${reservationQuery}`),
+        proxyUploadPath(folderId, file.name, session.reservationId),
         "POST",
         file,
         mimeType,
@@ -7103,20 +7153,124 @@ export default function FilesView({
     }
   }
 
+  function writeUploadItems(items: UploadItem[]) {
+    uploadItemsRef.current = items;
+    setUploadItems(items);
+  }
+
+  function patchUploadItem(id: string, patch: Partial<UploadItem>) {
+    writeUploadItems(uploadItemsRef.current.map((item) =>
+      item.id === id ? { ...item, ...patch } : item,
+    ));
+  }
+
+  // 올라간 파일을 나머지를 기다리지 않고 보여 준다. 잇달아 끝나면 모아서 한 번 읽는다.
+  function refreshAfterUpload(folderId: string) {
+    const pending = uploadRefreshRef.current;
+    pending.folders.add(folderId);
+    if (pending.timer !== null) return;
+    pending.timer = window.setTimeout(() => {
+      pending.timer = null;
+      const folders = [...pending.folders];
+      pending.folders.clear();
+      for (const id of folders) {
+        // 올리는 동안 창을 닫거나 옮겨 갔을 수 있어 지금 그 폴더를 보는 창만 읽는다.
+        if (id === ROOT_ID) void refreshScope(ROOT_SCOPE, true);
+        for (const item of windowsRef.current) {
+          if (item.path.at(-1)?.id === id) void refreshScope(item.id, true);
+        }
+      }
+    }, 1_200);
+  }
+
+  // 모두 끝나면 실패한 파일의 "이름: 이유" 목록을 돌려준다.
+  async function uploadMany(targets: Array<{ file: File; parentId: string }>) {
+    if (!targets.length) return [];
+    const items = targets.map(({ file, parentId }): UploadItem => ({
+      id: crypto.randomUUID(),
+      file,
+      parentId,
+      status: "queued",
+      error: null,
+    }));
+    // 앞 묶음이 다 끝났으면 새 목록으로 시작한다 — 실패한 것은 다시 시도할 수 있게 남긴다.
+    const kept = uploadItemsRef.current.some(uploadIsActive)
+      ? uploadItemsRef.current
+      : uploadItemsRef.current.filter((item) => item.status === "failed");
+    writeUploadItems([...kept, ...items]);
+    setUploadPanelOpen(true);
+    const outcomes = await uploadQueue.add(items, {
+      prepare: (group) => requestUploadSessions(
+        (path, body) => apiJsonRef.current(apiPath(path), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        group,
+      ).catch((error: unknown) => {
+        for (const item of group) {
+          patchUploadItem(item.id, { status: "failed", error: errorMessage(error, "업로드에 실패했습니다") });
+        }
+        throw error;
+      }).then((sessions) => {
+        sessions.forEach((session, index) => {
+          if (session instanceof Error) {
+            patchUploadItem(group[index].id, { status: "failed", error: session.message });
+          }
+        });
+        return sessions;
+      }),
+      send: async (item, session, release) => {
+        patchUploadItem(item.id, { status: "uploading" });
+        try {
+          await uploadOne(item.file, item.parentId, {
+            id: item.id,
+            session,
+            onTransferred: () => {
+              patchUploadItem(item.id, { status: "finishing" });
+              refreshAfterUpload(item.parentId);
+              release();
+            },
+          });
+          patchUploadItem(item.id, { status: "done" });
+          refreshAfterUpload(item.parentId);
+        } catch (error) {
+          patchUploadItem(item.id, { status: "failed", error: errorMessage(error, "업로드에 실패했습니다") });
+          throw error;
+        }
+      },
+    });
+    return outcomes.flatMap((outcome) => outcome.ok
+      ? []
+      : [`${outcome.target.file.name}: ${t(errorMessage(outcome.error, t("실패")))}`]);
+  }
+
+  async function retryUpload(item: UploadItem) {
+    // 일부라도 올라갔으면 처음부터가 아니라 멈춘 자리부터 잇는다.
+    const record = pendingUploads.find((pending) => pending.id === item.id);
+    if (record) {
+      patchUploadItem(item.id, { status: "uploading", error: null });
+      const resumed = await resumePendingUpload(record, item.file);
+      patchUploadItem(item.id, resumed
+        ? { status: "done" }
+        : { status: "failed", error: "업로드에 실패했습니다" });
+      return;
+    }
+    writeUploadItems(uploadItemsRef.current.filter((current) => current.id !== item.id));
+    await uploadMany([item]);
+  }
+
+  function closeUploadPanel() {
+    setUploadPanelOpen(false);
+    writeUploadItems(uploadItemsRef.current.filter(uploadIsActive));
+  }
+
   async function uploadFiles(files: FileList | File[], scopeId: string) {
     if (!allowUpload) return;
     const list = Array.from(files);
     if (!list.length) return;
     const folderId = scopeFolderId(scopeId);
-    const failed: string[] = [];
-    for (let index = 0; index < list.length; index += 1) {
-      const file = list[index];
-      try {
-        await uploadOne(file, folderId);
-      } catch (error) {
-        failed.push(`${file.name}: ${t(errorMessage(error, t("실패")))}`);
-      }
-    }
+    const failed = await uploadMany(list.map((file) => ({ file, parentId: folderId })));
     setNotice(
       failed.length
         ? t("일부 파일을 올리지 못했습니다 · {failures}", {
@@ -7124,7 +7278,6 @@ export default function FilesView({
           })
         : t("{count}개 파일을 올렸습니다", { count: list.length }),
     );
-    await refreshScope(scopeId);
   }
 
   // 같은 이름의 폴더가 이미 있으면 새로 만들지 않고 그 폴더 안으로 병합한다.
@@ -7201,18 +7354,10 @@ export default function FilesView({
     }
 
     const { ready, blocked } = resolveUploadTargets(plan.files, folderIds);
-    const fileFailures: string[] = [];
-    let uploaded = 0;
-    for (const target of ready) {
-      try {
-        await uploadOne(target.file, target.parentId);
-        uploaded += 1;
-      } catch (error) {
-        fileFailures.push(
-          `${target.file.name}: ${errorMessage(error, t("실패"))}`,
-        );
-      }
-    }
+    // 만든 폴더부터 보여 주고, 파일은 묶음 업로드가 이어서 채운다.
+    if (createdFolders) void refreshScope(scopeId, true);
+    const fileFailures = await uploadMany(ready);
+    const uploaded = ready.length - fileFailures.length;
 
     const parts = [
       t("폴더 {folders}개와 파일 {files}개를 올렸습니다", {
@@ -7819,7 +7964,7 @@ export default function FilesView({
                 }}
               >
                 <span className={styles.iconGlyph}>
-                  <PixelFileIcon
+                  <EntryThumbnail
                     entry={entry}
                     size={54}
                     folderColor={
@@ -7925,6 +8070,9 @@ export default function FilesView({
       ) ?? [])
     : [];
   const downloadSummary = downloadQueueSummary(downloadItems);
+  const sentUploadBytes = (id: string) =>
+    activeTransfers.find((transfer) => transfer.id === id)?.transferred ?? 0;
+  const uploadProgress = uploadSummary(uploadItems, sentUploadBytes);
   const previewReadOnlyReason = previewWindow
     ? previewTextReadOnlyReason(previewWindow, allowEdit)
     : null;
@@ -8489,7 +8637,7 @@ export default function FilesView({
                   }}
                 >
                   <header className={styles.folderSidePreviewHeader}>
-                    <PixelFileIcon entry={sidePreviewEntry} size={18} />
+                    <EntryThumbnail entry={sidePreviewEntry} size={18} />
                     <strong title={sidePreviewEntry.name}>
                       {sidePreviewEntry.name}
                     </strong>
@@ -8716,7 +8864,7 @@ export default function FilesView({
                         }
                       }}
                     >
-                      <PixelFileIcon entry={result.entry} size={40} />
+                      <EntryThumbnail entry={result.entry} size={40} />
                       <span className={styles.searchResultText}>
                         <strong>{result.entry.name}</strong>
                         <span className={styles.searchResultPath}>
@@ -9005,7 +9153,7 @@ export default function FilesView({
             className={styles.windowTitlebar}
             onPointerDown={movePreviewWindow}
           >
-            <PixelFileIcon entry={previewWindow.entry} size={16} />
+            <EntryThumbnail entry={previewWindow.entry} size={16} />
             <strong className={styles.previewTitle}>
               {previewWindow.entry.name}
             </strong>
@@ -9657,7 +9805,7 @@ export default function FilesView({
               }`}
               onClick={focusPreviewWindow}
             >
-              <PixelFileIcon entry={previewWindow.entry} size={18} />
+              <EntryThumbnail entry={previewWindow.entry} size={18} />
               <span className={styles.taskTitle}>{previewWindow.entry.name}</span>
             </button>
           )}
@@ -9773,6 +9921,21 @@ export default function FilesView({
               </span>
             </button>
           )}
+        {!uploadPanelOpen && uploadProgress.active + uploadProgress.failed > 0 && (
+          <button
+            type="button"
+            className={`${styles.downloadChip} ${styles.resumeChip}`}
+            onClick={() => setUploadPanelOpen(true)}
+          >
+            <span className={styles.uploadArrow} aria-hidden="true">↑</span>
+            <span>
+              {t("업로드 {done}/{total}", {
+                done: uploadProgress.done,
+                total: uploadProgress.total,
+              })}
+            </span>
+          </button>
+        )}
         {pendingUploads.length > 0 && (
           <button
             type="button"
@@ -10238,7 +10401,7 @@ export default function FilesView({
             </header>
             <div className={styles.dialogBody}>
               <div className={styles.propertiesHead}>
-                <PixelFileIcon entry={properties.entry} size={52} />
+                <EntryThumbnail entry={properties.entry} size={52} />
                 {/* 풀네임 — 아이콘 밑에서 줄어든 이름이 아니라 확장자까지 그대로. */}
                 <strong className={styles.propertiesName}>
                   {properties.data?.entry.name ?? properties.entry.name}
@@ -11005,7 +11168,7 @@ export default function FilesView({
             >
               {dialog.kind === "delete" ? (
                 <>
-                  <PixelFileIcon entry={dialog.entry} size={52} />
+                  <EntryThumbnail entry={dialog.entry} size={52} />
                   <p>
                     <strong>‘{dialog.entry.name}’</strong>
                     {t("을 삭제할까요?")}
@@ -11158,6 +11321,18 @@ export default function FilesView({
         </section>
       )}
 
+      {uploadPanelOpen && uploadItems.length > 0 && (
+        <UploadPanel
+          items={uploadItems}
+          summary={uploadProgress}
+          sentBytes={sentUploadBytes}
+          raised={downloadPanelOpen && downloadItems.length > 0}
+          t={t}
+          onRetry={(item) => void retryUpload(item)}
+          onClose={closeUploadPanel}
+        />
+      )}
+
       {/* 중단된 업로드는 같은 파일을 다시 고르거나 목록 위에 놓아 이어올린다. */}
       {resumePanelOpen && pendingUploads.length > 0 && (
         <section
@@ -11258,7 +11433,7 @@ export default function FilesView({
           } as CSSProperties}
           aria-hidden="true"
         >
-          <PixelFileIcon entry={dragGhost.entry} size={54} />
+          <EntryThumbnail entry={dragGhost.entry} size={54} />
           <span title={dragGhost.entry.name}>{dragGhost.entry.name}</span>
           {dragGhost.count > 1 && (
             <strong>{t("{count}개", { count: dragGhost.count })}</strong>

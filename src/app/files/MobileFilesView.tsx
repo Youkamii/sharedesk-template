@@ -24,10 +24,15 @@ import {
   matchPendingUpload,
   type PendingUpload,
 } from "@/lib/client/pending-uploads";
+import {
+  createUploadQueue,
+  proxyUploadPath,
+  requestUploadSessions,
+} from "@/lib/client/upload-queue";
 import { NOTICE_DURATION_MS } from "@/lib/client/use-auto-dismiss-notice";
 import { FOLDER_COLOR_IDS } from "@/lib/folder-color-ids";
 import LogoutButton from "../LogoutButton";
-import PixelFileIcon from "./PixelFileIcon";
+import EntryThumbnail from "./EntryThumbnail";
 import styles from "./mobile.module.css";
 
 // 데스크탑과 같은 업로드 세션. drive 모드는 direct(브라우저 → 드라이브 직행),
@@ -107,6 +112,7 @@ export default function MobileFilesView({
   const resumeInputRef = useRef<HTMLInputElement>(null);
   const resumeUploadRef = useRef<PendingUpload | null>(null);
   const pendingUploadFlowRef = useRef<PendingUploadFlow | null>(null);
+  const [uploadQueue] = useState(() => createUploadQueue());
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const [resumingUploadId, setResumingUploadId] = useState<string | null>(null);
   // 카메라 직결(#15 A-2). 갤러리 저장을 거치지 않고 찍자마자 올린다.
@@ -638,6 +644,7 @@ export default function MobileFilesView({
       store: createIndexedDbPendingUploadStore(),
       post: (path, body) => uploadSessionJsonRef.current(path, body),
       onRecordsChange: setPendingUploads,
+      batchCompletions: true,
     });
     flow.setContext(pendingUploadContext(window.location.pathname, userEmail));
     let alive = true;
@@ -726,14 +733,11 @@ export default function MobileFilesView({
   // 본문 상한에 걸려 큰 사진이 그대로 실패한다 — 폰 사진이 딱 그 크기다.
   async function uploadOne(
     file: File,
+    session: UploadSession,
     onProgress: (sent: number, total: number) => void,
-    options: { resumable: boolean },
+    options: { resumable: boolean; onTransferred: () => void },
   ) {
     const mimeType = file.type || "application/octet-stream";
-    const session = await uploadSessionJson<UploadSession>(
-      "/api/drive/upload-session",
-      { parentId: currentId, name: file.name, mimeType, size: file.size },
-    );
     if (session.mode === "direct") {
       const flow = pendingUploadFlowRef.current!;
       const record = flow.createRecord({
@@ -742,15 +746,13 @@ export default function MobileFilesView({
         parentId: currentId,
         file,
       });
-      return flow.uploadDirect(record, file, onProgress, { persist: options.resumable });
+      return flow.uploadDirect(record, file, onProgress, {
+        persist: options.resumable,
+        onTransferred: options.onTransferred,
+      });
     }
-    const reservationQuery = session.reservationId
-      ? `&reservationId=${encodeURIComponent(session.reservationId)}`
-      : "";
     const uploaded = await uploadWithProgress(
-      apiPath(
-        `/api/drive/upload?parentId=${encodeURIComponent(currentId)}&name=${encodeURIComponent(file.name)}${reservationQuery}`,
-      ),
+      proxyUploadPath(currentId, file.name, session.reservationId),
       "POST",
       file,
       mimeType,
@@ -778,38 +780,56 @@ export default function MobileFilesView({
     // 서버가 알려 준 이유를 그대로 보여준다. 예전에는 실패 개수만 세서
     // "왜 안 되는지"를 화면에서 알 수 없었다.
     const failures: string[] = [];
-    const list = Array.from(files);
-    for (let index = 0; index < list.length; index += 1) {
-      const file = list[index];
+    const targets = Array.from(files, (file) => ({
+      id: crypto.randomUUID(),
+      file,
+      parentId: currentId,
+    }));
+    // 동시에 여러 개를 보내므로 진행률은 묶음 전체의 바이트로 센다(#42).
+    const totalBytes = targets.reduce((sum, { file }) => sum + file.size, 0);
+    const sentBytes = new Map<string, number>();
+    let finished = 0;
+    const showProgress = (name: string) => {
+      const sent = [...sentBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
       setProgress({
-        name: file.name,
-        current: index + 1,
-        total: list.length,
-        percent: 0,
+        name,
+        current: Math.min(finished + 1, targets.length),
+        total: targets.length,
+        percent: totalBytes > 0
+          ? Math.min(100, Math.floor((sent / totalBytes) * 100))
+          : 0,
       });
-      activeUploadCountRef.current += 1;
-      try {
-        await uploadOne(file, (sent, total) => {
-          const percent =
-            total > 0
-              ? Math.min(100, Math.round((sent / total) * 100))
-              : 0;
-          setProgress({
-            name: file.name,
-            current: index + 1,
-            total: list.length,
-            percent,
+    };
+    showProgress(targets[0]?.file.name ?? "");
+    activeUploadCountRef.current += 1;
+    try {
+      const outcomes = await uploadQueue.add(targets, {
+        prepare: (group) => requestUploadSessions(uploadSessionJson, group),
+        send: async ({ id, file }, session, release) => {
+          await uploadOne(file, session, (sent) => {
+            sentBytes.set(id, sent);
+            showProgress(file.name);
+          }, {
+            ...options,
+            onTransferred: () => {
+              finished += 1;
+              sentBytes.set(id, file.size);
+              showProgress(file.name);
+              release();
+            },
           });
-        }, options);
-      } catch (error) {
+        },
+      });
+      for (const outcome of outcomes) {
+        if (outcome.ok) continue;
         failures.push(
-          `${file.name}: ${
-            error instanceof Error ? t(error.message) : t("실패")
+          `${outcome.target.file.name}: ${
+            outcome.error instanceof Error ? t(outcome.error.message) : t("실패")
           }`,
         );
-      } finally {
-        activeUploadCountRef.current -= 1;
       }
+    } finally {
+      activeUploadCountRef.current -= 1;
     }
     setProgress(null);
     setBusy(false);
@@ -1022,7 +1042,7 @@ export default function MobileFilesView({
                     }}
                   >
                     <span className={styles.rowIcon} aria-hidden="true">
-                      <PixelFileIcon entry={hit.entry} size={28} />
+                      <EntryThumbnail entry={hit.entry} size={28} />
                     </span>
                     <span className={styles.rowText}>
                       <span className={styles.rowName}>{hit.entry.name}</span>
@@ -1061,7 +1081,7 @@ export default function MobileFilesView({
                 }}
               >
                 <span className={styles.rowIcon} aria-hidden="true">
-                  <PixelFileIcon entry={entry} size={28} />
+                  <EntryThumbnail entry={entry} size={28} />
                 </span>
                 <span className={styles.rowText}>
                   <span className={styles.rowName}>{entry.name}</span>

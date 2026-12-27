@@ -89,7 +89,7 @@ test("업로드 중에는 데스크톱과 모바일, 간이 링크에서 페이�
   assert.match(mobileView, /const activeUploadCountRef = useRef\(0\)/);
   assert.match(
     mobileView,
-    /activeUploadCountRef\.current \+= 1;\s*try \{\s*await uploadOne\(/,
+    /activeUploadCountRef\.current \+= 1;\s*try \{\s*const outcomes = await uploadQueue\.add\(/,
   );
   assert.match(mobileView, /finally \{\s*activeUploadCountRef\.current -= 1;/);
 });
@@ -106,7 +106,7 @@ test("두 화면은 공용 업로드 흐름에 진행 콜백을 연결하고 재
     assert.match(source, /ref=\{resumeInputRef\}/);
     assert.match(source, /matchPendingUpload\(\[record\], file\)/);
   }
-  assert.match(desktop, /flow\.uploadDirect\(record, file, updateTransfer, \{ persist: true \}\)/);
+  assert.match(desktop, /flow\.uploadDirect\(record, file, updateTransfer, \{\s*persist: true,/);
   assert.match(desktop, /flow\.resume\(record, file, updateTransfer\)/);
   assert.match(desktop, /activeTransfersRef\.current\.has\(record\.id\)/);
   assert.match(desktop, /windowsRef\.current\.find\(\(item\) => item\.path\.at\(-1\)\?\.id === record\.parentId\)/);

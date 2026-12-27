@@ -1814,6 +1814,7 @@ test("폴더 드롭은 기존 파일 업로드 경로를 그대로 남긴다", a
   assert.match(source, /void uploadDroppedTree\(directoryRoots, scopeId\);/);
   // 업로드 권한·로딩 가드는 그대로.
   assert.match(source, /if \(!allowUpload \|\| data\.loading\) return;/);
-  // 파일 진행 UI는 기존 uploadOne(=reportTransferProgress)을 그대로 쓴다.
-  assert.match(source, /await uploadOne\(target\.file, target\.parentId\);/);
+  // 파일 진행 UI는 고른 파일을 올릴 때와 같은 묶음 업로드를 쓴다(#42).
+  assert.match(source, /const fileFailures = await uploadMany\(ready\);/);
+  assert.match(source, /const failed = await uploadMany\(list\.map\(/);
 });

@@ -17,10 +17,11 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { currentSpaceFolderId } from "@/lib/space-store";
-import { guessMime, officePreviewImport } from "@/lib/preview";
+import { guessMime, officePreviewImport, previewKindOf } from "@/lib/preview";
 import { createOfficePreviewFallback } from "@/lib/office-preview-fallback";
 import {
   DownloadResult,
+  ThumbnailResult,
   EmptyTrashResult,
   Entry,
   ROOT_ID,
@@ -382,6 +383,8 @@ function trashKeyOf(id: string): string {
   }
   return key;
 }
+
+const MAX_LOCAL_THUMBNAIL_BYTES = 8 * 1024 * 1024;
 
 export class LocalAdapter implements StorageAdapter {
   private async ensureRoot(): Promise<void> {
@@ -959,6 +962,19 @@ export class LocalAdapter implements StorageAdapter {
       reason:
         "로컬 저장소 모드에는 Office 문서를 PDF로 바꾸는 변환기가 없습니다.",
     });
+  }
+
+  // 로컬 모드에는 그림을 줄이는 도구가 없다 — 크지 않은 사진만 원본을 그대로 쓴다.
+  async thumbnail(id: string): Promise<ThumbnailResult | null> {
+    const entry = await this.getEntry(id);
+    if (
+      previewKindOf(entry) !== "image" ||
+      entry.size === null ||
+      entry.size > MAX_LOCAL_THUMBNAIL_BYTES
+    ) {
+      return null;
+    }
+    return this.download(id);
   }
 
   async replaceContent(

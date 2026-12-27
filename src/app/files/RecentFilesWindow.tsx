@@ -22,6 +22,7 @@ import {
   type RecentFilesResponse,
 } from "@/lib/recent-files";
 import type { StorageSearchResult } from "@/lib/search";
+import EntryThumbnail from "./EntryThumbnail";
 import PixelFileIcon from "./PixelFileIcon";
 import { folderAddress } from "./ui-scale";
 import styles from "./desktop.module.css";
@@ -291,7 +292,11 @@ export default function RecentFilesWindow({
                     }}
                   >
                     <span className={styles.iconGlyph}>
-                      <PixelFileIcon entry={item} size={32} />
+                      {location ? (
+                        <EntryThumbnail entry={location.entry} size={32} />
+                      ) : (
+                        <PixelFileIcon entry={item} size={32} />
+                      )}
                       {isNew && (
                         <span className={styles.newDot} aria-hidden="true" />
                       )}

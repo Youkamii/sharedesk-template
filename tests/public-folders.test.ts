@@ -442,12 +442,12 @@ test("배선: 공개 라우트는 토큰의 데스크 문맥, 가드·상한·�
   // 상한 집행이 reserveUpload 계층에 있다 — 모든 업로드 경로가 자동 적용.
   // identity 기반 조회라 대소문자 변형 parentId로도 상한을 우회 못 한다.
   const quota = await read("src/lib/storage-quota.ts");
-  assert.match(quota, /publicFolderAtFolderId\(input\.parentId\)/);
+  assert.match(quota, /parentIds\.map\(\(id\) => publicFolderAtFolderId\(id\)\)/);
   // 교차 리뷰 반영: 예약 합산은 등록 id 스코프, 완료 기록은 파일 identity,
   // 예약 이름은 어댑터와 같은 trim 형태.
   assert.match(quota, /reservation\.publicFolderId === folder\.id/);
   assert.match(quota, /completed\.fileId === entry\.layoutKey/);
-  assert.match(quota, /const name = input\.name\.trim\(\)/);
+  assert.match(quota, /name: file\.name\.trim\(\)/);
 
   // .txt 증가분의 폴더 총 용량은 content 라우트가 직접 판정한다.
   const content = await read("src/app/api/drive/content/route.ts");

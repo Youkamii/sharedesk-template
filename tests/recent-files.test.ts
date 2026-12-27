@@ -681,14 +681,14 @@ test("배선: API는 멤버만(손님 403), 쓰기 라우트가 내력을 남기
   // 직행 완료: 예약 뒤에 생기거나 바뀐 파일이 아니면 기록이 없을 때만 남긴다.
   assert.match(
     complete,
-    /recordEntryUploadAfter\(entry, session, \{\s*onlyIfUnrecorded: !changedSince\(entry\.modifiedAt, reservation\.createdAt\),?\s*\}\)/,
+    /recordEntryUploadsAfter\([\s\S]*?onlyIfUnrecorded: !changedSince\(\s*entry\.modifiedAt,\s*reservation\.createdAt,?\s*\)/,
   );
   // 내력은 본 작업이 성공한 뒤에만 남긴다(import 줄이 아니라 호출부로 견준다).
   for (const [source, operation] of [
     [rename, "getAdapter().rename("],
     [move, "getAdapter().move("],
     [del, "adapter.remove(body.id)"],
-    [complete, "await finishUploadReservation("],
+    [complete, "await finishUploadReservations("],
   ] as const) {
     assert.ok(
       source.indexOf("recordEntry") > 0 &&

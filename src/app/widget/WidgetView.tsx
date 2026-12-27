@@ -83,7 +83,7 @@ import { canEdit, canUpload, type SessionRole } from "@/lib/roles";
 import type { StorageStatus } from "@/lib/storage-quota";
 import { type Entry, ROOT_ID } from "@/lib/storage/types";
 import type { ShareLink } from "@/lib/share-links";
-import PixelFileIcon from "../files/PixelFileIcon";
+import EntryThumbnail from "../files/EntryThumbnail";
 import WidgetBand from "./WidgetBand";
 import styles from "./widget.module.css";
 
@@ -953,7 +953,7 @@ export default function WidgetView({
                   }}
                 >
                   <span className={styles.iconGlyph}>
-                    <PixelFileIcon entry={entry} size={40} />
+                    <EntryThumbnail entry={entry} size={40} />
                     {isNew && <span className={styles.newDot} aria-hidden="true" />}
                   </span>
                   <span className={styles.iconName}>{entry.name}</span>
@@ -1036,7 +1036,7 @@ export default function WidgetView({
                       title={t("파일 내려받기")}
                       onClick={() => void downloadEntry(entry)}
                     >
-                      <PixelFileIcon entry={entry} size={20} />
+                      <EntryThumbnail entry={entry} size={20} />
                       <span>{entry.name}</span>
                       <time dateTime={entry.modifiedAt ?? undefined}>
                         {entry.modifiedAt ? timeFormat.format(new Date(entry.modifiedAt)) : ""}

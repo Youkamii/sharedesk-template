@@ -12,6 +12,7 @@ import {
   StorageError,
   StoragePermission,
   StorageUsage,
+  ThumbnailResult,
   TEMPORARY_FILE_PREFIX,
   ShareRole,
   TrashDeleteTarget,
@@ -47,6 +48,13 @@ const MAX_OFFICE_PREVIEW_PDF_BYTES = 10 * 1024 * 1024;
 const OFFICE_PREVIEW_PREFIX = ".sharedesk-preview-";
 const OFFICE_PREVIEW_CLEANUP_ATTEMPTS = 3;
 const OFFICE_PREVIEW_STALE_MS = 10 * 60 * 1000;
+// 썸네일 주소(#41)는 구글이 몇 시간짜리로 발급한다. 목록을 읽을 때 함께 받아 잠깐
+// 들고 있으면, 아이콘마다 경계 검사와 메타데이터 조회를 되풀이하지 않아도 된다.
+// 이 표에 있다는 것은 방금 그 데스크 안에서 확인된 파일이라는 뜻이라 열쇠에 루트를 넣는다.
+const THUMBNAIL_LINK_TTL_MS = 10 * 60 * 1000;
+const MAX_THUMBNAIL_LINKS = 5_000;
+const THUMBNAIL_SIZE_PX = 256;
+const thumbnailLinks = new Map<string, { link: string; expiresAt: number }>();
 const pendingOfficePreviewCleanupIds = new Set<string>();
 
 async function mapWithConcurrency<T, R>(
@@ -912,6 +920,51 @@ interface DriveFileV2 {
   fileSize?: string;
   modifiedDate?: string;
   etag?: string;
+  thumbnailLink?: string;
+}
+
+function rememberThumbnailLink(id: string, link: string): void {
+  const key = `${rootFolderId()}:${id}`;
+  thumbnailLinks.delete(key);
+  thumbnailLinks.set(key, {
+    link,
+    expiresAt: Date.now() + THUMBNAIL_LINK_TTL_MS,
+  });
+  // Map은 넣은 순서를 지킨다 — 가장 오래된 것부터 버린다.
+  if (thumbnailLinks.size > MAX_THUMBNAIL_LINKS) {
+    thumbnailLinks.delete(thumbnailLinks.keys().next().value!);
+  }
+}
+
+function knownThumbnailLink(id: string): string | null {
+  const key = `${rootFolderId()}:${id}`;
+  const known = thumbnailLinks.get(key);
+  if (!known) return null;
+  if (known.expiresAt > Date.now()) return known.link;
+  thumbnailLinks.delete(key);
+  return null;
+}
+
+async function fetchThumbnail(link: string): Promise<ThumbnailResult | null> {
+  const url = new URL(link.replace(/=s\d+$/, `=s${THUMBNAIL_SIZE_PX}`));
+  // 토큰을 함께 보내므로 구글 이미지 서버가 아닌 곳으로는 요청하지 않는다.
+  if (
+    url.protocol !== "https:" ||
+    !url.hostname.endsWith(".googleusercontent.com")
+  ) {
+    return null;
+  }
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${await accessToken()}` },
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  return {
+    stream: response.body,
+    mimeType: response.headers.get("content-type") ?? "",
+  };
 }
 
 function toEntry(f: DriveFile, id = f.id): Entry {
@@ -979,7 +1032,7 @@ export class DriveAdapter implements StorageAdapter {
       const params = new URLSearchParams({
         q: `'${folder}' in parents and trashed=false`,
         fields:
-          "nextPageToken,items(id,title,mimeType,fileSize,modifiedDate,etag)",
+          "nextPageToken,items(id,title,mimeType,fileSize,modifiedDate,etag,thumbnailLink)",
         maxResults: "1000",
       });
       if (pageToken) params.set("pageToken", pageToken);
@@ -992,9 +1045,11 @@ export class DriveAdapter implements StorageAdapter {
       pageToken = body.nextPageToken;
     } while (pageToken);
     // 앱 내부 파일(.sharedesk 등)은 탐색기에 노출하지 않는다.
-    const entries = files
-      .filter((f) => !f.title.startsWith("."))
-      .map((f) => toEntryV2(f));
+    const visible = files.filter((f) => !f.title.startsWith("."));
+    for (const file of visible) {
+      if (file.thumbnailLink) rememberThumbnailLink(file.id, file.thumbnailLink);
+    }
+    const entries = visible.map((f) => toEntryV2(f));
     entries.sort((a, b) =>
       a.isFolder === b.isFolder
         ? a.name.localeCompare(b.name, "ko")
@@ -1098,10 +1153,11 @@ export class DriveAdapter implements StorageAdapter {
   async isDirectChild(id: string, parentId: string): Promise<boolean> {
     const real = resolveId(id);
     const parent = resolveId(parentId);
-    await Promise.all([assertInsideRoot(real), assertInsideRoot(parent)]);
-    const response = await driveFetch(
-      `${API}/files/${real}?fields=id,parents,trashed`,
-    );
+    const [response] = await Promise.all([
+      driveFetch(`${API}/files/${real}?fields=id,parents,trashed`),
+      assertInsideRoot(real),
+      assertInsideRoot(parent),
+    ]);
     const meta = (await response.json()) as AncestryMeta;
     return meta.parents?.includes(parent) === true;
   }
@@ -1566,6 +1622,26 @@ export class DriveAdapter implements StorageAdapter {
     }
   }
 
+  async thumbnail(id: string): Promise<ThumbnailResult | null> {
+    const real = resolveId(id);
+    const known = knownThumbnailLink(real);
+    if (known) {
+      const result = await fetchThumbnail(known);
+      if (result) return result;
+      // 주소가 일찍 만료됐을 수 있다 — 아래에서 새로 받는다.
+    }
+    await assertInsideRoot(real);
+    const response = await driveFetch(
+      `${API}/files/${real}?fields=thumbnailLink`,
+    );
+    const { thumbnailLink } = (await response.json()) as {
+      thumbnailLink?: string;
+    };
+    if (!thumbnailLink) return null;
+    rememberThumbnailLink(real, thumbnailLink);
+    return fetchThumbnail(thumbnailLink);
+  }
+
   async replaceContent(
     id: string,
     expectedVersion: string,
@@ -1794,8 +1870,12 @@ export class DriveAdapter implements StorageAdapter {
   ): Promise<UploadSession> {
     const clean = assertUserName(name);
     const parent = resolveId(parentId);
+    // 두 확인은 서로 기다릴 필요가 없다(#42). 다만 경계 밖 폴더의 이름 존재 여부가
+    // 새지 않도록 경계 검사의 답을 먼저 따른다.
+    const nameFree = assertNameFree(parent, clean);
+    nameFree.catch(() => undefined);
     await assertInsideRoot(parent);
-    await assertNameFree(parent, clean);
+    await nameFree;
     const url = await this.initResumable(parent, clean, mimeType, size, origin);
     return { mode: "direct", url };
   }
