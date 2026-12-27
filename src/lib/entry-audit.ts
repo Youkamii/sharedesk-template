@@ -341,23 +341,33 @@ async function mutate(
   if (!layoutKey || layoutKey.length > MAX_KEY_LENGTH) return;
   const previous =
     from && from !== layoutKey && from.length <= MAX_KEY_LENGTH ? from : null;
+  await writeAudit((file) => {
+    let base = file.entries[layoutKey] ?? {};
+    let migrated = false;
+    if (previous && file.entries[previous]) {
+      base = mergeAudits(file.entries[previous], base);
+      delete file.entries[previous];
+      migrated = true;
+    }
+    const next = apply(base);
+    // 바꿀 것이 없다(조건부 기록) — 쓰지 않는다.
+    if (next === base && !migrated) return false;
+    file.entries[layoutKey] = next;
+    evictOverflow(file.entries, layoutKey);
+    return true;
+  });
+}
+
+// update는 file을 고치고, 쓸 것이 있으면 true를 돌려준다.
+async function writeAudit(
+  update: (file: EntryAuditFile) => boolean,
+): Promise<void> {
   await writeQueue(async () => {
     const adapter = getAdapter();
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       const state = await adapter.readStateVersioned<EntryAuditFile>(FILE);
       const file = normalize(state.value);
-      let base = file.entries[layoutKey] ?? {};
-      let migrated = false;
-      if (previous && file.entries[previous]) {
-        base = mergeAudits(file.entries[previous], base);
-        delete file.entries[previous];
-        migrated = true;
-      }
-      const next = apply(base);
-      // 바꿀 것이 없다(조건부 기록) — 쓰지 않는다.
-      if (next === base && !migrated) return;
-      file.entries[layoutKey] = next;
-      evictOverflow(file.entries, layoutKey);
+      if (!update(file)) return;
       try {
         await adapter.compareAndSwapState(FILE, file, state.version);
         return;
@@ -422,28 +432,17 @@ export async function recordEntryUploads(
       : [];
   });
   if (changes.length === 0) return;
-  await writeQueue(async () => {
-    const adapter = getAdapter();
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-      const state = await adapter.readStateVersioned<EntryAuditFile>(FILE);
-      const file = normalize(state.value);
-      let changed = false;
-      for (const { key, apply } of changes) {
-        const base = file.entries[key] ?? {};
-        const next = apply(base);
-        if (next === base) continue;
-        file.entries[key] = next;
-        evictOverflow(file.entries, key);
-        changed = true;
-      }
-      if (!changed) return;
-      try {
-        await adapter.compareAndSwapState(FILE, file, state.version);
-        return;
-      } catch {
-        // 다른 인스턴스와 겹쳤다. 다시 읽고 시도한다.
-      }
+  await writeAudit((file) => {
+    let changed = false;
+    for (const { key, apply } of changes) {
+      const base = file.entries[key] ?? {};
+      const next = apply(base);
+      if (next === base) continue;
+      file.entries[key] = next;
+      evictOverflow(file.entries, key);
+      changed = true;
     }
+    return changed;
   });
 }
 

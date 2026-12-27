@@ -9,7 +9,6 @@ import {
 import { errorResponse, runWithUploadRights } from "@/lib/api";
 import {
   finishUploadReservations,
-  reserveUpload,
   reserveUploads,
 } from "@/lib/storage-quota";
 import { UPLOAD_BATCH_SIZE } from "@/lib/upload-batch-size";
@@ -60,13 +59,11 @@ export async function POST(req: NextRequest) {
     try {
       // 예약과 세션 발급은 서로의 답이 필요 없어 함께 보낸다. 세션은 바이트를
       // 보내기 전에는 파일을 만들지 않으므로, 예약이 거부되면 버리면 그만이다.
-      const reserving = batch
-        ? reserveUploads({ userId: session.userId, files, transport })
-        : reserveUpload({
-            userId: session.userId,
-            ...files[0],
-            transport,
-          }).then((id) => [{ ok: true as const, id }]);
+      const reserving = reserveUploads({
+        userId: session.userId,
+        files,
+        transport,
+      });
       const seen = new Set<string>();
       const creating = Promise.allSettled(
         files.map(async (file): Promise<UploadSession> => {
@@ -96,6 +93,22 @@ export async function POST(req: NextRequest) {
         await finishUploadReservations(unused, session.userId).catch(
           () => undefined,
         );
+        // 이름이 겹쳐 버린 파일이 자리를 차지한 탓에 거부됐을 수 있다 — 비운 뒤 한 번 더 본다.
+        const retry = reservations.flatMap((reservation, index) =>
+          !reservation.ok && sessions[index].status === "fulfilled"
+            ? [index]
+            : [],
+        );
+        if (retry.length) {
+          const again = await reserveUploads({
+            userId: session.userId,
+            files: retry.map((index) => files[index]),
+            transport,
+          });
+          retry.forEach((index, position) => {
+            reservations[index] = again[position];
+          });
+        }
       }
 
       const results = reservations.map((reservation, index) => {

@@ -98,6 +98,7 @@ import {
   uploadSummary,
   type UploadItem,
 } from "@/lib/client/upload-queue";
+import { createSerialQueue } from "@/lib/serial-queue";
 import {
   moveRootDesktopGroup,
   normalizeRootDesktopLayout,
@@ -1162,7 +1163,9 @@ export default function FilesView({
   const [activeTransfers, setActiveTransfers] = useState<TransferProgress[]>([]);
   const [downloadItems, setDownloadItems] = useState<DownloadItem[]>([]);
   const [downloadPanelOpen, setDownloadPanelOpen] = useState(false);
-  const [uploadQueue] = useState(() => createUploadQueue());
+  // 업로드 준비와 완료 알림이 함께 쓰는 줄(#42).
+  const [uploadLock] = useState(createSerialQueue);
+  const [uploadQueue] = useState(() => createUploadQueue(uploadLock));
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
   const uploadItemsRef = useRef<UploadItem[]>([]);
   const [uploadPanelOpen, setUploadPanelOpen] = useState(false);
@@ -2514,7 +2517,7 @@ export default function FilesView({
         body: JSON.stringify(body),
       }),
       onRecordsChange: setPendingUploads,
-      batchCompletions: true,
+      completionLock: uploadLock,
     });
     flow.setContext(pendingUploadContext(window.location.pathname, userEmail));
     void (async () => {
@@ -2526,7 +2529,7 @@ export default function FilesView({
         setNotice(errorMessage(error, t("업로드 기록을 불러오지 못했습니다")));
       }
     })();
-  }, [apiJson, setNotice, t, userEmail]);
+  }, [apiJson, setNotice, t, uploadLock, userEmail]);
 
   async function runSearch(
     rawQuery: string,
@@ -7032,12 +7035,12 @@ export default function FilesView({
     }
   }
 
-  async function resumePendingUpload(record: PendingUpload, file: File): Promise<boolean> {
-    if (!allowUpload || activeTransfersRef.current.has(record.id)) return false;
+  async function resumePendingUpload(record: PendingUpload, file: File) {
+    if (!allowUpload || activeTransfersRef.current.has(record.id)) return;
     const flow = pendingUploadFlowRef.current!;
     if (!flow.isTrusted(record)) {
       await flow.remove(record.id).catch(() => undefined);
-      return false;
+      return;
     }
     const updateTransfer = (transferred: number, total: number) => {
       reportTransferProgress({
@@ -7049,15 +7052,19 @@ export default function FilesView({
       });
     };
     updateTransfer(record.uploadedBytes, record.size);
+    // 업로드 목록에 실패로 남아 있던 줄이면 함께 움직인다(#42).
+    patchUploadItem(record.id, { status: "uploading", error: null });
+    let resumed = false;
     try {
       const resumable = await flow.checkReservation(record);
       if (resumable === "reservation-expired") {
         setNotice(t("업로드 예약이 만료되어 처음부터 다시 올려야 합니다 · {name}", {
           name: record.name,
         }));
-        return false;
+        return;
       }
       markOwnUpload(await flow.resume(record, file, updateTransfer), null);
+      resumed = true;
       // 전송하는 동안 창이 닫혔을 수도 있으므로 현재 창 목록을 확인한다.
       const folderWindow = windowsRef.current.find((item) => item.path.at(-1)?.id === record.parentId);
       if (folderWindow) {
@@ -7066,11 +7073,12 @@ export default function FilesView({
         await refreshScope(ROOT_SCOPE);
       }
       setNotice(t("{name} 업로드를 이어받아 완료했습니다", { name: record.name }));
-      return true;
     } catch (error) {
       setNotice(t(errorMessage(error, t("업로드에 실패했습니다"))));
-      return false;
     } finally {
+      patchUploadItem(record.id, resumed
+        ? { status: "done" }
+        : { status: "failed", error: "업로드에 실패했습니다" });
       reportTransferProgress(null, record.id);
     }
   }
@@ -7207,12 +7215,9 @@ export default function FilesView({
           body: JSON.stringify(body),
         }),
         group,
-      ).catch((error: unknown) => {
-        for (const item of group) {
-          patchUploadItem(item.id, { status: "failed", error: errorMessage(error, "업로드에 실패했습니다") });
-        }
-        throw error;
-      }).then((sessions) => {
+      ).catch((error: unknown) => group.map(() =>
+        new Error(errorMessage(error, "업로드에 실패했습니다")),
+      )).then((sessions) => {
         sessions.forEach((session, index) => {
           if (session instanceof Error) {
             patchUploadItem(group[index].id, { status: "failed", error: session.message });
@@ -7249,11 +7254,7 @@ export default function FilesView({
     // 일부라도 올라갔으면 처음부터가 아니라 멈춘 자리부터 잇는다.
     const record = pendingUploads.find((pending) => pending.id === item.id);
     if (record) {
-      patchUploadItem(item.id, { status: "uploading", error: null });
-      const resumed = await resumePendingUpload(record, item.file);
-      patchUploadItem(item.id, resumed
-        ? { status: "done" }
-        : { status: "failed", error: "업로드에 실패했습니다" });
+      await resumePendingUpload(record, item.file);
       return;
     }
     writeUploadItems(uploadItemsRef.current.filter((current) => current.id !== item.id));

@@ -17,7 +17,7 @@ const FILE = "upload-reservations.json";
 const MAX_RESERVATIONS = 500;
 const PROXY_RESERVATION_TTL_MS = 60 * 60 * 1000;
 const DIRECT_RESERVATION_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_ATTEMPTS = 4;
+const MAX_ATTEMPTS = 6;
 const MAX_COMPLETED_UPLOADS = 1_000;
 
 // 공개 폴더(#10)의 외부인 업로드가 쓰는 합성 userId 접두사. 예약 정산이
@@ -71,6 +71,18 @@ async function readLedger(): Promise<StateRead<ReservationFile>> {
   }
   return state;
 }
+
+// 다른 업로드와 장부가 겹쳤을 때 잠깐 어긋나게 쉰다 — 곧바로 다시 읽으면 또 겹친다.
+function waitForLedger(attempt: number): Promise<void> {
+  return new Promise((resolve) =>
+    setTimeout(resolve, Math.random() * 150 * (attempt + 1)),
+  );
+}
+
+// 끝내 겹쳤을 때. 파일이 잘못된 게 아니므로 CONFLICT(409)로 답하지 않는다 —
+// 화면은 409를 영구 실패로 보고 이어받기 기록을 지운다.
+const ledgerBusy = () =>
+  new StorageError("UPSTREAM", "업로드가 몰려 처리하지 못했습니다. 다시 시도해 주세요");
 
 async function writeLedger(
   value: ReservationFile,
@@ -329,7 +341,6 @@ export async function reserveUploads(input: {
   if (wanted.length === 0) return results;
 
   const adapter = getAdapter();
-  let lastError: unknown = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     // 예약 장부를 먼저 읽고 실제 사용량을 확인한 뒤 그 버전으로 CAS한다.
     // 사이에 다른 업로드가 예약을 끝내면 CAS가 충돌해 새 사용량부터 다시 읽는다.
@@ -408,7 +419,7 @@ export async function reserveUploads(input: {
     }
     // 거부는 판정하는 동안 장부가 그대로였을 때만 확정한다.
     if (rejectedAny && (await readLedger()).version !== state.version) {
-      lastError = null;
+      await waitForLedger(attempt);
       continue;
     }
     if (reservations.length > file.reservations.length) {
@@ -418,17 +429,17 @@ export async function reserveUploads(input: {
           state.version,
         );
       } catch (error) {
-        lastError = error;
         if (!(error instanceof StorageError) || error.code !== "CONFLICT") {
           throw error;
         }
+        await waitForLedger(attempt);
         continue;
       }
     }
     for (const [index, result] of attemptResults) results[index] = result;
     return results;
   }
-  throw lastError ?? new StorageError("CONFLICT", "업로드를 다시 시도해 주세요");
+  throw ledgerBusy();
 }
 
 export async function claimUploadReservation(
@@ -529,13 +540,6 @@ export async function renewUploadReservation(
   throw new StorageError("CONFLICT", "업로드 예약 갱신을 다시 시도해 주세요");
 }
 
-export async function getUploadReservation(
-  id: string,
-  userId: string,
-): Promise<UploadReservation | null> {
-  return (await getUploadReservations([id], userId)).get(id) ?? null;
-}
-
 export async function getUploadReservations(
   ids: string[],
   userId: string,
@@ -632,9 +636,10 @@ export async function finishUploadReservations(
       return results;
     } catch (error) {
       if (!(error instanceof StorageError) || error.code !== "CONFLICT") throw error;
+      await waitForLedger(attempt);
     }
   }
-  throw new StorageError("CONFLICT", "업로드 완료 처리를 다시 시도해 주세요");
+  throw ledgerBusy();
 }
 
 export async function getStorageStatus(fresh = false): Promise<StorageStatus> {

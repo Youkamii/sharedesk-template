@@ -1,4 +1,5 @@
 import { apiPath } from "@/lib/client/api-path";
+import { createSerialQueue, type SerialQueue } from "@/lib/serial-queue";
 import type { UploadSession } from "@/lib/storage/types";
 import { UPLOAD_BATCH_SIZE } from "@/lib/upload-batch-size";
 
@@ -7,6 +8,10 @@ import { UPLOAD_BATCH_SIZE } from "@/lib/upload-batch-size";
 // 화면 상태와 네트워크는 부르는 쪽이 넘긴 함수가 맡는다.
 
 export const UPLOAD_CONCURRENCY = 3;
+
+// 준비해 둔 파일은 데스크 용량을 미리 차지하고, 보내기 전에 탭을 닫으면 하루 동안
+// 묶인다. 큰 파일은 조금씩만 앞서 준비해 그 양을 이만큼으로 묶는다.
+export const PREPARE_AHEAD_BYTES = 256 * 1024 * 1024;
 
 export type UploadTarget = { id: string; file: File; parentId: string };
 
@@ -38,7 +43,9 @@ export type UploadQueue = {
   ): Promise<Array<UploadOutcome<T>>>;
 };
 
+/** lock: 예약과 완료 알림이 서버의 같은 장부를 고치므로 한 번에 하나만 보내는 줄. */
 export function createUploadQueue(
+  lock: SerialQueue = createSerialQueue(),
   concurrency = UPLOAD_CONCURRENCY,
   batchSize = UPLOAD_BATCH_SIZE,
 ): UploadQueue {
@@ -50,14 +57,19 @@ export function createUploadQueue(
   async function prepareNext() {
     // 넘겨받은 함수가 같은 것끼리만 묶는다 — 나중에 추가된 묶음은 제 함수로 준비한다.
     const { handlers } = waiting[0];
-    const end = waiting.findIndex((job) => job.handlers !== handlers);
-    const jobs = waiting.splice(
-      0,
-      Math.min(batchSize, end < 0 ? waiting.length : end),
-    );
+    let count = 0;
+    let bytes = 0;
+    while (count < batchSize && waiting[count]?.handlers === handlers) {
+      bytes += waiting[count].target.file.size;
+      if (count > 0 && bytes > PREPARE_AHEAD_BYTES) break;
+      count += 1;
+    }
+    const jobs = waiting.splice(0, count);
     preparing = true;
     try {
-      const sessions = await handlers.prepare(jobs.map((job) => job.target));
+      const sessions = await lock(() =>
+        handlers.prepare(jobs.map((job) => job.target)),
+      );
       jobs.forEach((job, index) => {
         const session = sessions[index];
         if (session && !(session instanceof Error)) {
@@ -101,7 +113,16 @@ export function createUploadQueue(
 
   function pump() {
     while (sending < concurrency && ready.length > 0) start(ready.shift()!);
-    if (!preparing && waiting.length > 0 && ready.length < concurrency) {
+    const readyBytes = ready.reduce(
+      (sum, { job }) => sum + job.target.file.size,
+      0,
+    );
+    if (
+      !preparing &&
+      waiting.length > 0 &&
+      ready.length < concurrency &&
+      readyBytes < PREPARE_AHEAD_BYTES
+    ) {
       void prepareNext();
     }
   }

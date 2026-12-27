@@ -7,7 +7,9 @@
 // 앞 작업이 실패해도 다음 작업은 돈다. 작업은 enqueue를 부른 쪽의 비동기
 // 문맥(스페이스 ALS)에서 실행된다 — then()을 부른 자리의 문맥을 따른다.
 
-export function createSerialQueue(): <T>(task: () => Promise<T>) => Promise<T> {
+export type SerialQueue = <T>(task: () => Promise<T>) => Promise<T>;
+
+export function createSerialQueue(): SerialQueue {
   let tail: Promise<unknown> = Promise.resolve();
   return <T>(task: () => Promise<T>): Promise<T> => {
     const run = tail.then(task);

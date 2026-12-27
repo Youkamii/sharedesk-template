@@ -10,6 +10,7 @@ import {
   startUploadReservationHeartbeat,
   uploadResumable,
 } from "@/lib/client/transfer";
+import type { SerialQueue } from "@/lib/serial-queue";
 import { UPLOAD_BATCH_SIZE } from "@/lib/upload-batch-size";
 
 // HTTP 오류는 status를 붙인 Error로 전달한다.
@@ -48,7 +49,7 @@ type UploadCompletion = { reservationId: string; fileId: string };
 
 // 앞 알림이 오가는 동안 끝난 파일을 모아 다음 한 번에 보낸다. 서버의 예약 장부는
 // 한 번에 하나씩만 고칠 수 있어, 따로 보내면 서로 충돌하며 되풀이한다.
-function batchCompletions(post: PendingUploadPoster) {
+function batchCompletions(post: PendingUploadPoster, lock: SerialQueue) {
   const waiting: Array<{
     upload: UploadCompletion;
     resolve: () => void;
@@ -59,27 +60,30 @@ function batchCompletions(post: PendingUploadPoster) {
   async function flush() {
     if (sending) return;
     sending = true;
-    while (waiting.length > 0) {
-      const jobs = waiting.splice(0, UPLOAD_BATCH_SIZE);
-      try {
-        if (jobs.length === 1) {
-          await post("/api/drive/upload-complete", jobs[0].upload);
-          jobs[0].resolve();
-          continue;
-        }
-        const { results } = (await post("/api/drive/upload-complete", {
-          uploads: jobs.map((job) => job.upload),
-        })) as { results: Array<{ error?: string; status?: number }> };
-        jobs.forEach((job, index) => {
-          const { error, status } = results[index];
-          if (error === undefined) job.resolve();
-          else job.reject(Object.assign(new Error(error), { status }));
-        });
-      } catch (error) {
-        for (const job of jobs) job.reject(error);
-      }
-    }
+    while (waiting.length > 0) await lock(sendNext);
     sending = false;
+  }
+
+  // 차례가 온 순간에 모은다 — 기다리는 동안 끝난 파일도 함께 간다.
+  async function sendNext() {
+    const jobs = waiting.splice(0, UPLOAD_BATCH_SIZE);
+    try {
+      if (jobs.length === 1) {
+        await post("/api/drive/upload-complete", jobs[0].upload);
+        jobs[0].resolve();
+        return;
+      }
+      const { results } = (await post("/api/drive/upload-complete", {
+        uploads: jobs.map((job) => job.upload),
+      })) as { results: Array<{ error?: string; status?: number }> };
+      jobs.forEach((job, index) => {
+        const { error, status } = results[index];
+        if (error === undefined) job.resolve();
+        else job.reject(Object.assign(new Error(error), { status }));
+      });
+    } catch (error) {
+      for (const job of jobs) job.reject(error);
+    }
   }
 
   return (upload: UploadCompletion) =>
@@ -95,12 +99,12 @@ export function createPendingUploadFlow(deps: {
   onRecordsChange: (update: (current: PendingUpload[]) => PendingUpload[]) => void;
   xhrFactory?: () => XMLHttpRequest;
   startHeartbeat?: typeof startUploadReservationHeartbeat;
-  // 여러 파일이 잇달아 끝나면 완료 알림을 묶어 보낸다(#42).
-  batchCompletions?: boolean;
+  // 있으면 잇달아 끝난 파일의 완료 알림을 묶어, 업로드 준비와 같은 줄로 보낸다(#42).
+  completionLock?: SerialQueue;
 }): PendingUploadFlow {
   const { store, post, onRecordsChange, xhrFactory, startHeartbeat = startUploadReservationHeartbeat } = deps;
-  const postCompletion = deps.batchCompletions
-    ? batchCompletions(post)
+  const postCompletion = deps.completionLock
+    ? batchCompletions(post, deps.completionLock)
     : (upload: UploadCompletion) => post("/api/drive/upload-complete", upload);
   let context = "";
 

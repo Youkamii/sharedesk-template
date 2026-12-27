@@ -1346,6 +1346,7 @@ export class DriveAdapter implements StorageAdapter {
       headers: { "Content-Type": "application/json; charset=UTF-8" },
       body: JSON.stringify({ trashed: true }),
     });
+    thumbnailLinks.delete(`${rootFolderId()}:${real}`);
   }
 
   // --- 휴지통 ---

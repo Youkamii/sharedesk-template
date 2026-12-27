@@ -29,6 +29,7 @@ import {
   proxyUploadPath,
   requestUploadSessions,
 } from "@/lib/client/upload-queue";
+import { createSerialQueue } from "@/lib/serial-queue";
 import { NOTICE_DURATION_MS } from "@/lib/client/use-auto-dismiss-notice";
 import { FOLDER_COLOR_IDS } from "@/lib/folder-color-ids";
 import LogoutButton from "../LogoutButton";
@@ -112,7 +113,9 @@ export default function MobileFilesView({
   const resumeInputRef = useRef<HTMLInputElement>(null);
   const resumeUploadRef = useRef<PendingUpload | null>(null);
   const pendingUploadFlowRef = useRef<PendingUploadFlow | null>(null);
-  const [uploadQueue] = useState(() => createUploadQueue());
+  // 업로드 준비와 완료 알림이 함께 쓰는 줄(#42).
+  const [uploadLock] = useState(createSerialQueue);
+  const [uploadQueue] = useState(() => createUploadQueue(uploadLock));
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const [resumingUploadId, setResumingUploadId] = useState<string | null>(null);
   // 카메라 직결(#15 A-2). 갤러리 저장을 거치지 않고 찍자마자 올린다.
@@ -644,7 +647,7 @@ export default function MobileFilesView({
       store: createIndexedDbPendingUploadStore(),
       post: (path, body) => uploadSessionJsonRef.current(path, body),
       onRecordsChange: setPendingUploads,
-      batchCompletions: true,
+      completionLock: uploadLock,
     });
     flow.setContext(pendingUploadContext(window.location.pathname, userEmail));
     let alive = true;
@@ -663,7 +666,7 @@ export default function MobileFilesView({
     return () => {
       alive = false;
     };
-  }, [t, uploadSessionJson, userEmail]);
+  }, [t, uploadLock, uploadSessionJson, userEmail]);
 
   async function discardPendingUpload(record: PendingUpload) {
     if (resumingUploadId === record.id) return;
@@ -806,18 +809,30 @@ export default function MobileFilesView({
       const outcomes = await uploadQueue.add(targets, {
         prepare: (group) => requestUploadSessions(uploadSessionJson, group),
         send: async ({ id, file }, session, release) => {
-          await uploadOne(file, session, (sent) => {
-            sentBytes.set(id, sent);
+          let counted = false;
+          const countFinished = () => {
+            if (counted) return;
+            counted = true;
+            finished += 1;
+            sentBytes.set(id, file.size);
             showProgress(file.name);
-          }, {
-            ...options,
-            onTransferred: () => {
-              finished += 1;
-              sentBytes.set(id, file.size);
+          };
+          try {
+            await uploadOne(file, session, (sent) => {
+              sentBytes.set(id, sent);
               showProgress(file.name);
-              release();
-            },
-          });
+            }, {
+              ...options,
+              onTransferred: () => {
+                countFinished();
+                release();
+                // 나머지를 기다리지 않고 보여 준다. 앞선 읽기는 새 읽기가 대신한다.
+                reload();
+              },
+            });
+          } finally {
+            countFinished();
+          }
         },
       });
       for (const outcome of outcomes) {

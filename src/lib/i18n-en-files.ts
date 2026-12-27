@@ -300,6 +300,8 @@ export const EN_FILES: Record<string, string> = {
   "다운로드를 시작하지 못했습니다": "Couldn't start the download",
 
   // 업로드 목록(#42)
+  "업로드가 몰려 처리하지 못했습니다. 다시 시도해 주세요":
+    "Too many uploads at once. Please try again",
   "업로드 목록": "Uploads",
   "업로드 목록 닫기": "Close uploads",
   "올리는 중 {percent}%": "Uploading {percent}%",

@@ -12,6 +12,7 @@ import {
   visibleUploads,
   type UploadItem,
 } from "../src/lib/client/upload-queue";
+import { createSerialQueue } from "../src/lib/serial-queue";
 import { getAdapter } from "../src/lib/storage";
 import { ROOT_ID, StorageError } from "../src/lib/storage/types";
 import {
@@ -30,7 +31,7 @@ const session = { mode: "proxy" } as const;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("준비는 묶어서 한 번에 하나씩, 전송은 정한 수까지만 동시에 돈다 (#42)", async () => {
-  const queue = createUploadQueue(3, 10);
+  const queue = createUploadQueue(undefined, 3, 10);
   const groups: number[] = [];
   let preparing = 0;
   let sending = 0;
@@ -60,8 +61,34 @@ test("준비는 묶어서 한 번에 하나씩, 전송은 정한 수까지만 �
   assert.ok(outcomes.every((item) => item.ok));
 });
 
+test("큰 파일은 묶지 않고, 준비만 해 둔 양이 상한을 넘으면 더 준비하지 않는다 (#42)", async () => {
+  const queue = createUploadQueue();
+  const big = (name: string) => {
+    const file = new File([], name);
+    Object.defineProperty(file, "size", { value: 1024 ** 3 });
+    return { id: name, file, parentId: ROOT_ID };
+  };
+  const groups: number[] = [];
+  const finish: Array<() => void> = [];
+  const running = queue.add(["1", "2", "3", "4", "5", "6"].map(big), {
+    prepare: async (group) => {
+      groups.push(group.length);
+      return group.map(() => session);
+    },
+    send: () => new Promise<void>((resolve) => finish.push(resolve)),
+  });
+  for (let i = 0; i < 10; i += 1) await tick();
+  assert.equal(finish.length, 3);
+  assert.deepEqual(groups, [1, 1, 1, 1], "보내는 셋과 다음 하나까지만");
+  while (groups.length < 6 || finish.length) {
+    finish.splice(0).forEach((resolve) => resolve());
+    await tick();
+  }
+  assert.ok((await running).every((item) => item.ok));
+});
+
 test("한 파일의 실패는 나머지를 막지 않고, 다 보낸 파일은 완료 처리 전에 자리를 비운다 (#42)", async () => {
-  const queue = createUploadQueue(1, 10);
+  const queue = createUploadQueue(undefined, 1, 10);
   let finishFirst = () => {};
   const started: string[] = [];
   const running = queue.add(["a", "거부", "b", "끊김", "c"].map(target), {
@@ -95,7 +122,7 @@ test("잇달아 끝난 업로드의 완료 알림은 묶고, 결과는 파일마
     store: createMemoryPendingUploadStore(),
     onRecordsChange: () => {},
     startHeartbeat: () => () => {},
-    batchCompletions: true,
+    completionLock: createSerialQueue(),
     post: async (_path, body) => {
       posts.push(body);
       if (posts.length === 1) {

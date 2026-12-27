@@ -157,12 +157,13 @@ test("모든 파일 증가 경로가 총용량 검사와 완료 위치 확인을
   assert.match(complete, /reservation\.transport !== "direct"/);
   assert.match(upload, /claimUploadReservation/);
   assert.match(quickUpload, /claimUploadReservation/);
-  for (const [source, createCall] of [
-    [session, ".createUploadSession("],
-    [quickSession, ".createTemporaryUploadSession("],
+  for (const [source, reserveCall, createCall] of [
+    [session, "reserveUploads({", ".createUploadSession("],
+    [quickSession, "reserveUpload({", ".createTemporaryUploadSession("],
   ] as const) {
     assert.match(source, /resolveStorageDriver/);
-    assert.ok(source.indexOf("reserveUpload({") < source.indexOf(createCall));
+    assert.ok(source.includes(reserveCall));
+    assert.ok(source.indexOf(reserveCall) < source.indexOf(createCall));
   }
   assert.match(transfer, /startUploadReservationHeartbeat/);
 });
