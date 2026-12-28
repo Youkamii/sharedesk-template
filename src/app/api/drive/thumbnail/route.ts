@@ -13,7 +13,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "id가 필요합니다" }, { status: 400 });
     }
     try {
-      const thumbnail = await getAdapter().thumbnail(id);
+      const thumbnail = await getAdapter().thumbnail(
+        id,
+        req.nextUrl.searchParams.get("size") === "large",
+      );
       const type = thumbnail?.mimeType.split(";")[0].trim().toLowerCase();
       if (!thumbnail || !type || !THUMBNAIL_TYPES.test(type)) {
         await thumbnail?.stream.cancel().catch(() => undefined);

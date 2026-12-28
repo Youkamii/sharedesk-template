@@ -15,6 +15,20 @@ export function folderImagePreviewEntries<T extends FolderSidePreviewEntry>(
   );
 }
 
+// 지금 이미지에서 가까운 순서(다음, 이전, 다다음…) — 미리 받아 둘 차례.
+export function nearbyFolderImages<T>(
+  images: readonly T[],
+  index: number,
+  distance: number,
+): T[] {
+  const nearby: T[] = [];
+  for (let step = 1; step <= distance; step += 1) {
+    if (index + step < images.length) nearby.push(images[index + step]);
+    if (index - step >= 0) nearby.push(images[index - step]);
+  }
+  return nearby;
+}
+
 export function adjacentFolderImagePreviewKey<
   T extends FolderSidePreviewEntry,
 >(

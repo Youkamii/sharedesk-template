@@ -91,6 +91,8 @@ test("Drive 썸네일은 데스크 경계를 지키고, 목록에서 본 주소�
     calls.length = 0;
     assert.equal(await body("photo"), "/photo=s256");
     assert.deepEqual(calls, ["lh3.googleusercontent.com/photo=s256"], "목록에서 본 파일은 바로 받는다");
+    const large = await adapter.thumbnail("photo", true);
+    assert.equal(await new Response(large!.stream).text(), "/photo=s1024", "옆 미리보기는 큰 그림을 받는다 (#43)");
     expired = true;
     assert.equal(await body("photo"), "/photo=s256", "주소가 만료됐으면 새로 받아 다시 청한다");
   });

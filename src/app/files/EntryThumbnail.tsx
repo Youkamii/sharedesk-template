@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { apiPath } from "@/lib/client/api-path";
-import { thumbnailKind, thumbnailRetryDelay } from "@/lib/client/thumbnail";
+import {
+  thumbnailKind,
+  thumbnailRetryDelay,
+  thumbnailUrl,
+} from "@/lib/client/thumbnail";
 import PixelFileIcon, { type PixelFileIconProps } from "./PixelFileIcon";
 import styles from "./thumbnail.module.css";
 
@@ -19,9 +22,7 @@ export default function EntryThumbnail(props: EntryThumbnailProps) {
   const { entry } = props;
   const kind = thumbnailKind(entry);
   if (!kind) return <PixelFileIcon {...props} />;
-  const src = apiPath(
-    `/api/drive/thumbnail?id=${encodeURIComponent(entry.id)}&v=${encodeURIComponent(entry.modifiedAt ?? "")}`,
-  );
+  const src = thumbnailUrl(entry);
   // 파일이나 내용이 바뀌면 불러온 상태를 처음부터 다시 센다.
   return <Thumbnail key={src} {...props} src={src} video={kind === "video"} />;
 }

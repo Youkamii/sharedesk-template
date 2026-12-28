@@ -183,7 +183,8 @@ export interface StorageAdapter {
   // 브라우저에서 안전하게 볼 수 있는 형식으로 변환하거나 명확한 안내문을 돌려준다.
   preview(id: string, range?: string): Promise<DownloadResult>;
   // 아이콘 자리에 쓸 작은 그림(#41). 저장소에 아직 없거나 만들 수 없으면 null.
-  thumbnail(id: string): Promise<ThumbnailResult | null>;
+  // large는 폴더 오른쪽 미리보기에 쓰는 큰 그림(#43).
+  thumbnail(id: string, large?: boolean): Promise<ThumbnailResult | null>;
   // 마지막으로 본 버전일 때만 기존 파일 본문을 통째로 바꾼다.
   // 폴더와 루트, 저장소 경계 밖 대상은 구현체가 직접 거부한다.
   replaceContent(

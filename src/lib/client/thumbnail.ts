@@ -1,6 +1,17 @@
+import { apiPath } from "@/lib/client/api-path";
 import { previewKindOf } from "@/lib/preview";
 
 type ThumbnailEntry = Parameters<typeof previewKindOf>[0];
+
+// 주소에 수정 시각을 넣어, 내용이 바뀌면 브라우저가 기억한 그림을 쓰지 않게 한다.
+export function thumbnailUrl(
+  entry: { id: string; modifiedAt?: string | null },
+  size?: "large",
+): string {
+  return apiPath(
+    `/api/drive/thumbnail?id=${encodeURIComponent(entry.id)}&v=${encodeURIComponent(entry.modifiedAt ?? "")}${size ? `&size=${size}` : ""}`,
+  );
+}
 
 // 썸네일을 청할 형식. 글·문서는 작은 그림으로 줄이면 흰 종이로만 보여서 아이콘이 낫다.
 export function thumbnailKind(

@@ -62,6 +62,7 @@ import {
 import {
   adjacentFolderImagePreviewKey,
   folderImagePreviewEntries,
+  nearbyFolderImages,
 } from "@/lib/client/folder-side-preview";
 import {
   collectDroppedTree,
@@ -172,6 +173,8 @@ import { canEdit, canUpload, type SessionRole } from "@/lib/roles";
 import { widgetDownloadTarget } from "@/lib/widget-download";
 import LanguageMenu from "../LanguageToggle";
 import EntryThumbnail from "./EntryThumbnail";
+import SidePreviewImage from "./SidePreviewImage";
+import SidePreviewResizer from "./SidePreviewResizer";
 import PixelFileIcon from "./PixelFileIcon";
 import UploadPanel from "./UploadPanel";
 import ShareDialog from "./ShareDialog";
@@ -480,6 +483,9 @@ const BACK_WINDOW_Z = 11;
 // 배경은 개인 취향이라 공유 상태가 아닌 localStorage에 저장한다 (왕복 0·충돌 0).
 const WALLPAPER_STORAGE_KEY = "sharedesk.wallpaper";
 const DOWNLOAD_FIRST_STORAGE_KEY = "sharedesk.download-first";
+const SIDE_PREVIEW_WIDTH_STORAGE_KEY = "sharedesk.side-preview-width";
+// 옆 미리보기에서 작은 그림을 미리 받아 둘 앞뒤 장수.
+const SIDE_PREVIEW_NEARBY = 8;
 const WALLPAPERS = [
   { id: "dusk", name: "해 질 녘", src: "/art/sharedesk-dusk.png" },
   { id: "night", name: "깊은 밤", src: "/art/wall-night.png" },
@@ -1222,6 +1228,7 @@ export default function FilesView({
     open: false,
   });
   const [previewFocusRequest, setPreviewFocusRequest] = useState(0);
+  const [sidePreviewWidth, setSidePreviewWidth] = useState<number | null>(null);
   const [downloadFirst, setDownloadFirst] = useState(false);
   const [rootDesktopCorrectionRetryTick, setRootDesktopCorrectionRetryTick] =
     useState(0);
@@ -1829,6 +1836,10 @@ export default function FilesView({
       setDownloadFirst(
         window.localStorage.getItem(DOWNLOAD_FIRST_STORAGE_KEY) === "true",
       );
+      const previewWidth = Number(
+        window.localStorage.getItem(SIDE_PREVIEW_WIDTH_STORAGE_KEY),
+      );
+      if (previewWidth > 0) setSidePreviewWidth(previewWidth);
     } catch {
       // 저장소 접근이 막힌 브라우저에서는 기본값을 쓴다.
     }
@@ -2232,6 +2243,18 @@ export default function FilesView({
     });
   }, [isAdmin, allowEdit, allowUpload, logicalViewport.height, logicalViewport.width]);
 
+
+  function selectSidePreviewWidth(width: number) {
+    setSidePreviewWidth(width);
+    try {
+      window.localStorage.setItem(
+        SIDE_PREVIEW_WIDTH_STORAGE_KEY,
+        String(width),
+      );
+    } catch {
+      // 저장이 막혀도 현재 탭에서는 폭을 유지한다.
+    }
+  }
 
   function selectDownloadFirst(enabled: boolean) {
     setDownloadFirst(enabled);
@@ -4283,7 +4306,6 @@ export default function FilesView({
   function showFolderSidePreview(
     windowId: string,
     entry: Entry,
-    focusPreview = false,
   ) {
     if (previewKindOf(entry) !== "image" || !scopeWindow(windowId)) {
       return false;
@@ -4296,7 +4318,8 @@ export default function FilesView({
           : item,
       ),
     );
-    if (focusPreview) focusFolderSidePreview(windowId);
+    // 터치로 열어도 이어서 방향키로 넘길 수 있게 언제나 초점을 준다.
+    focusFolderSidePreview(windowId);
     return true;
   }
 
@@ -4334,16 +4357,33 @@ export default function FilesView({
   function moveFolderSidePreview(
     item: DeskWindow,
     entry: Entry,
-    direction: -1 | 1,
+    direction: -1 | 1 | "ArrowUp" | "ArrowDown",
   ) {
     // 라벨 필터(#16 C-7)로 숨은 이미지는 건너뛴다 — 보이는 것끼리만 넘긴다.
     const visibleEntries = windowVisibleEntries(item);
-    const nextLayoutKey = adjacentFolderImagePreviewKey(
-      visibleEntries,
-      entry.layoutKey,
-      direction,
+    const imageKeys = new Set(
+      folderImagePreviewEntries(visibleEntries).map((image) => image.layoutKey),
     );
-    if (!nextLayoutKey) return;
+    // 위아래는 화면에 놓인 자리에서 바로 윗줄·아랫줄의 이미지로 간다.
+    const nextLayoutKey =
+      typeof direction === "number"
+        ? adjacentFolderImagePreviewKey(
+            visibleEntries,
+            entry.layoutKey,
+            direction,
+          )
+        : moveDesktopKeyboardSelection(
+            keyboardSelectableIcons(item.id, visibleEntries).filter((icon) =>
+              imageKeys.has(icon.layoutKey),
+            ),
+            {
+              selectedLayoutKeys: [entry.layoutKey],
+              anchorLayoutKey: entry.layoutKey,
+              focusLayoutKey: entry.layoutKey,
+            },
+            direction,
+          ).focusLayoutKey;
+    if (!nextLayoutKey || nextLayoutKey === entry.layoutKey) return;
     const nextEntry = visibleEntries.find(
       (candidate) => candidate.layoutKey === nextLayoutKey,
     );
@@ -4360,6 +4400,10 @@ export default function FilesView({
       anchorLayoutKey: nextLayoutKey,
       focusLayoutKey: nextLayoutKey,
     });
+    findEntryButton(item.id, nextEntry.id)?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
     focusFolderSidePreview(item.id);
   }
 
@@ -4368,7 +4412,7 @@ export default function FilesView({
     scopeId: string,
     keyboardOpener?: HTMLElement,
   ) {
-    if (showFolderSidePreview(scopeId, entry, Boolean(keyboardOpener))) return;
+    if (showFolderSidePreview(scopeId, entry)) return;
     openPreview(
       entry,
       keyboardOpener ? { element: keyboardOpener, scopeId } : undefined,
@@ -8610,6 +8654,13 @@ export default function FilesView({
               className={`${styles.windowBody} ${
                 sidePreviewEntry ? styles.windowBodyWithPreview : ""
               }`}
+              style={
+                sidePreviewWidth
+                  ? ({
+                      "--side-preview-width": `${sidePreviewWidth}px`,
+                    } as CSSProperties)
+                  : undefined
+              }
             >
               {renderCanvas(item.id)}
               {sidePreviewEntry && (
@@ -8634,6 +8685,11 @@ export default function FilesView({
                         sidePreviewEntry,
                         event.key === "ArrowLeft" ? -1 : 1,
                       );
+                    }
+                    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      moveFolderSidePreview(item, sidePreviewEntry, event.key);
                     }
                   }}
                 >
@@ -8679,10 +8735,15 @@ export default function FilesView({
                   </header>
                   <div className={styles.folderSidePreviewBody}>
                     {/* 원본 크기와 무관하게 폴더 미리보기 영역에 맞춘다. */}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={previewUrl(sidePreviewEntry)}
-                      alt={sidePreviewEntry.name}
+                    <SidePreviewImage
+                      key={`${sidePreviewEntry.id}:${sidePreviewEntry.modifiedAt}`}
+                      entry={sidePreviewEntry}
+                      originalSrc={previewUrl(sidePreviewEntry)}
+                      nearby={nearbyFolderImages(
+                        sidePreviewEntries,
+                        sidePreviewIndex,
+                        SIDE_PREVIEW_NEARBY,
+                      )}
                     />
                   </div>
                   <footer className={styles.folderSidePreviewStatus}>
@@ -8692,6 +8753,12 @@ export default function FilesView({
                     <span>{t(formatSize(sidePreviewEntry.size))}</span>
                   </footer>
                 </aside>
+              )}
+              {sidePreviewEntry && (
+                <SidePreviewResizer
+                  label={t("미리보기 너비 조절")}
+                  onCommit={selectSidePreviewWidth}
+                />
               )}
             </div>
 

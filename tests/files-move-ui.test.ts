@@ -949,6 +949,7 @@ test("열린 폴더는 이미지와 GIF를 우측에서 보고 방향키로 넘�
   assert.match(source, /const visibleEntries = windowVisibleEntries\(item\);/);
   assert.match(source, /data-folder-side-preview=\{item\.id\}/);
   assert.match(source, /event\.key === "ArrowLeft" \|\| event\.key === "ArrowRight"/);
+  assert.match(source, /event\.key === "ArrowUp" \|\| event\.key === "ArrowDown"/);
   assert.match(source, /adjacentFolderImagePreviewKey\(/);
   assert.match(source, /aria-label=\{t\("폴더 미리보기 닫기"\)\}/);
   assert.match(
@@ -962,7 +963,7 @@ test("열린 폴더는 이미지와 GIF를 우측에서 보고 방향키로 넘�
   assert.doesNotMatch(scopedPreview, /confirmPreviewDiscard/);
   assert.match(
     css,
-    /\.windowBodyWithPreview \.windowCanvas \{[\s\S]*?right: clamp\(180px, 42%, 360px\);/,
+    /\.windowBodyWithPreview \.windowCanvas \{[\s\S]*?right: clamp\(180px, var\(--side-preview-width, min\(42%, 360px\)\), calc\(100% - 140px\)\);/,
   );
   assert.match(
     css,

@@ -60,6 +60,7 @@ export const EN_FILES: Record<string, string> = {
   // 폴더 우측 미리보기
   "{name} 폴더 미리보기": "{name} folder preview",
   "이전 이미지": "Previous image",
+  "미리보기 너비 조절": "Resize preview",
   "다음 이미지": "Next image",
   "폴더 미리보기 닫기": "Close folder preview",
 

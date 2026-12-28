@@ -54,6 +54,7 @@ const OFFICE_PREVIEW_STALE_MS = 10 * 60 * 1000;
 const THUMBNAIL_LINK_TTL_MS = 10 * 60 * 1000;
 const MAX_THUMBNAIL_LINKS = 5_000;
 const THUMBNAIL_SIZE_PX = 256;
+const LARGE_THUMBNAIL_SIZE_PX = 1024;
 const thumbnailLinks = new Map<string, { link: string; expiresAt: number }>();
 const pendingOfficePreviewCleanupIds = new Set<string>();
 
@@ -945,8 +946,12 @@ function knownThumbnailLink(id: string): string | null {
   return null;
 }
 
-async function fetchThumbnail(link: string): Promise<ThumbnailResult | null> {
-  const url = new URL(link.replace(/=s\d+$/, `=s${THUMBNAIL_SIZE_PX}`));
+async function fetchThumbnail(
+  link: string,
+  large: boolean,
+): Promise<ThumbnailResult | null> {
+  const size = large ? LARGE_THUMBNAIL_SIZE_PX : THUMBNAIL_SIZE_PX;
+  const url = new URL(link.replace(/=s\d+$/, `=s${size}`));
   // 토큰을 함께 보내므로 구글 이미지 서버가 아닌 곳으로는 요청하지 않는다.
   if (
     url.protocol !== "https:" ||
@@ -1623,11 +1628,11 @@ export class DriveAdapter implements StorageAdapter {
     }
   }
 
-  async thumbnail(id: string): Promise<ThumbnailResult | null> {
+  async thumbnail(id: string, large = false): Promise<ThumbnailResult | null> {
     const real = resolveId(id);
     const known = knownThumbnailLink(real);
     if (known) {
-      const result = await fetchThumbnail(known);
+      const result = await fetchThumbnail(known, large);
       if (result) return result;
       // 주소가 일찍 만료됐을 수 있다 — 아래에서 새로 받는다.
     }
@@ -1640,7 +1645,7 @@ export class DriveAdapter implements StorageAdapter {
     };
     if (!thumbnailLink) return null;
     rememberThumbnailLink(real, thumbnailLink);
-    return fetchThumbnail(thumbnailLink);
+    return fetchThumbnail(thumbnailLink, large);
   }
 
   async replaceContent(
