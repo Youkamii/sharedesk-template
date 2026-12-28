@@ -75,3 +75,11 @@ test("위아래는 가까운 줄로 가고 그쪽에 줄이 없으면 앞뒤로 
   assert.equal(nextPreviewKey(icons, "b", "ArrowUp"), "a");
   assert.equal(nextPreviewKey(icons, "c", "ArrowDown"), null);
 });
+
+test("조금 어긋나게 놓은 아이콘도 같은 줄로 보고 옆으로 넘긴다", () => {
+  const moved = [icon("a", 12, 26), icon("b", 108, 20), icon("c", 204, 12), icon("d", 12, 136)];
+  assert.equal(nextPreviewKey(moved, "a", "ArrowRight"), "b");
+  assert.equal(nextPreviewKey(moved, "a", "ArrowLeft"), null);
+  assert.equal(nextPreviewKey(moved, "c", "ArrowRight"), "d");
+  assert.equal(nextPreviewKey(moved, "b", "ArrowDown"), "d");
+});

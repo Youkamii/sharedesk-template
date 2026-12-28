@@ -35,7 +35,6 @@ import {
 } from "@/lib/client/batch-selection";
 import {
   isDesktopArrowKey,
-  desktopSpatialLayoutKeys,
   moveDesktopKeyboardSelection,
   reconcileDesktopKeyboardSelection,
   shouldIgnoreDesktopSelectionKeydown,
@@ -66,6 +65,7 @@ import {
   folderImagePreviewEntries,
   nearbyFolderImages,
   nextPreviewKey,
+  previewRows,
 } from "@/lib/client/folder-side-preview";
 import {
   collectDroppedTree,
@@ -496,7 +496,6 @@ const ROOT_ID = "root";
 const ROOT_SCOPE = "desktop";
 // 창을 "뒤로 보내기"할 때의 z — 모든 창(zRef는 20부터) 뒤, 휴지통(z-index 10) 앞.
 const BACK_WINDOW_Z = 11;
-// 배경은 개인 취향이라 공유 상태가 아닌 localStorage에 저장한다 (왕복 0·충돌 0).
 const DOWNLOAD_FIRST_STORAGE_KEY = "sharedesk.download-first";
 const SIDE_PREVIEW_WIDTH_STORAGE_KEY = "sharedesk.side-preview-width";
 // 옆 미리보기에서 작은 그림을 미리 받아 둘 앞뒤 장수.
@@ -4335,13 +4334,21 @@ export default function FilesView({
     return true;
   }
 
+  // 보던 파일이 지워지거나 걸러져 사라지면 미리보기도 닫힌 것이다.
+  function sidePreviewEntryOf(item: DeskWindow) {
+    return windowVisibleEntries(item).find(
+      (entry) =>
+        !entry.isFolder && entry.layoutKey === item.sidePreviewLayoutKey,
+    );
+  }
+
   function syncFolderSidePreview(windowId: string, entry: Entry) {
     const target = scopeWindow(windowId);
     if (windowId === ROOT_SCOPE || !target) return false;
     // 열려 있는 미리보기는 영상·문서를 골라도 닫지 않고 그 파일을 이어서 보여 준다(#45).
     const opened =
       previewKindOf(entry) === "image" ||
-      (!entry.isFolder && target.sidePreviewLayoutKey !== null);
+      (!entry.isFolder && sidePreviewEntryOf(target) !== undefined);
     setDeskWindows((current) =>
       current.map((item) =>
         item.id === windowId
@@ -4370,14 +4377,22 @@ export default function FilesView({
     }
   }
 
+  function isPreviewMedia(entry: Entry) {
+    const kind = previewKindOf(entry);
+    return kind === "image" || kind === "video";
+  }
+
   // 미리보기로 넘겨 볼 파일들(폴더 제외)을 화면에 놓인 순서로. 라벨 필터(#16 C-7)로
   // 숨은 항목은 건너뛴다 — 보이는 것끼리만 넘긴다.
-  function previewFiles(scopeId: string) {
+  function previewFiles(
+    scopeId: string,
+    accept: (entry: Entry) => boolean = () => true,
+  ) {
     const item = scopeWindow(scopeId);
-    const entries = item ? item.data.entries : scopeData(scopeId)?.entries ?? [];
+    const entries = scopeData(scopeId)?.entries ?? [];
     const files = new Map(
       (item ? windowVisibleEntries(item) : entries)
-        .filter((entry) => !entry.isFolder)
+        .filter((entry) => !entry.isFolder && accept(entry))
         .map((entry) => [entry.layoutKey, entry]),
     );
     const icons = keyboardSelectableIcons(scopeId, entries).filter((icon) =>
@@ -4385,7 +4400,9 @@ export default function FilesView({
     );
     return {
       icons,
-      ordered: desktopSpatialLayoutKeys(icons).map((key) => files.get(key)!),
+      ordered: previewRows(icons)
+        .flat()
+        .map((icon) => files.get(icon.layoutKey)!),
     };
   }
 
@@ -4428,42 +4445,45 @@ export default function FilesView({
   function movePreviewWindowEntry(arrow: DesktopArrowKey) {
     if (!previewWindow?.scopeId) return;
     const { scopeId, entry } = previewWindow;
-    const { icons, ordered } = previewFiles(scopeId);
-    const media = new Map(
-      ordered.flatMap((file) => {
-        const kind = previewKindOf(file);
-        return kind === "image" || kind === "video"
-          ? [[file.layoutKey, { file, kind }] as const]
-          : [];
-      }),
-    );
-    if (!media.has(entry.layoutKey)) return;
-    const next = media.get(
-      nextPreviewKey(
-        icons.filter((icon) => media.has(icon.layoutKey)),
-        entry.layoutKey,
-        arrow,
-      ) ?? "",
-    );
-    if (!next) return;
+    const { icons, ordered } = previewFiles(scopeId, isPreviewMedia);
+    if (!ordered.some((file) => file.layoutKey === entry.layoutKey)) return;
+    const nextLayoutKey = nextPreviewKey(icons, entry.layoutKey, arrow);
+    const next = ordered.find((file) => file.layoutKey === nextLayoutKey);
+    const kind = next && previewKindOf(next);
+    if (!next || !kind) return;
     const instanceId = beginPreviewInstance();
     setPreviewWindow((current) =>
       current
-        ? { ...current, instanceId, entry: next.file, kind: next.kind }
+        ? { ...current, instanceId, entry: next, kind }
         : current,
     );
-    selectPreviewedEntry(scopeId, next.file);
+    selectPreviewedEntry(scopeId, next);
     // 폴더의 옆 미리보기도 같은 파일로 맞추고, 닫으면 거기서 이어서 넘기게 한다.
-    const sidePreview = scopeWindow(scopeId)?.sidePreviewLayoutKey
+    const item = scopeWindow(scopeId);
+    const sidePreview = item && sidePreviewEntryOf(item)
       ? document.querySelector<HTMLElement>(
           `[data-folder-side-preview="${scopeId}"]`,
         )
       : null;
-    if (sidePreview) syncFolderSidePreview(scopeId, next.file);
-    const element = sidePreview ?? findEntryButton(scopeId, next.file.id);
+    if (sidePreview) syncFolderSidePreview(scopeId, next);
+    const element = sidePreview ?? findEntryButton(scopeId, next.id);
     if (element) {
-      previewOpenerRef.current = { element, scopeId, entryId: next.file.id };
+      previewOpenerRef.current = { element, scopeId, entryId: next.id };
     }
+  }
+
+  // 큰 창에서 다음에 볼 사진도 미리 받아 둔다.
+  function previewWindowNearby() {
+    if (!previewWindow?.scopeId) return [];
+    const { ordered } = previewFiles(previewWindow.scopeId, isPreviewMedia);
+    const index = ordered.findIndex(
+      (file) => file.layoutKey === previewWindow.entry.layoutKey,
+    );
+    return index < 0
+      ? []
+      : folderImagePreviewEntries(
+          nearbyFolderImages(ordered, index, SIDE_PREVIEW_NEARBY),
+        );
   }
 
   function openPreviewInScope(
@@ -5052,9 +5072,10 @@ export default function FilesView({
     event.stopPropagation();
     const icons = keyboardSelectableIcons(scopeId, entries);
     const toggleModifier = event.ctrlKey || event.metaKey;
-    const next = moveDesktopKeyboardSelection(
+    const current = currentKeyboardSelection(scopeId, icons, focusLayoutKey);
+    let next = moveDesktopKeyboardSelection(
       icons,
-      currentKeyboardSelection(scopeId, icons, focusLayoutKey),
+      current,
       event.key,
       {
         extend: event.shiftKey,
@@ -5062,6 +5083,23 @@ export default function FilesView({
         preserveSelection: toggleModifier && !event.shiftKey,
       },
     );
+    // 폴더 창에서는 줄 끝에서 막히지 않고 다음 줄·앞줄로 이어진다(#45).
+    if (
+      scopeId !== ROOT_SCOPE &&
+      !event.shiftKey &&
+      !toggleModifier &&
+      next.focusLayoutKey &&
+      next.focusLayoutKey === current.focusLayoutKey
+    ) {
+      const wrapped =
+        nextPreviewKey(icons, next.focusLayoutKey, event.key) ??
+        next.focusLayoutKey;
+      next = {
+        selectedLayoutKeys: [wrapped],
+        anchorLayoutKey: wrapped,
+        focusLayoutKey: wrapped,
+      };
+    }
     applyKeyboardSelection(scopeId, next);
 
     const nextEntry = entries.find(
@@ -5076,25 +5114,36 @@ export default function FilesView({
     return true;
   }
 
+  // 아이콘에서도, 그 파일의 옆 미리보기에서도 같은 단축키가 먹는다.
+  function handleEntryShortcut(
+    event: ReactKeyboardEvent<HTMLElement>,
+    scopeId: string,
+    entry: Entry,
+  ) {
+    const opener = findEntryButton(scopeId, entry.id) ?? event.currentTarget;
+    if (allowEdit && event.key === "F2") {
+      event.preventDefault();
+      openDialog({ kind: "rename", scopeId, entry, value: entry.name }, opener);
+    }
+    if (allowEdit && event.key === "Delete") {
+      event.preventDefault();
+      openDialog({ kind: "delete", scopeId, entry }, opener);
+    }
+    if (
+      event.key === "ContextMenu" ||
+      (event.shiftKey && event.key === "F10")
+    ) {
+      event.preventDefault();
+      openKeyboardMenu(opener, scopeId, entry);
+    }
+  }
+
   function moveIconSelectionWithKeyboard(
     event: ReactKeyboardEvent<HTMLButtonElement>,
     scopeId: string,
     entries: Entry[],
     entry: Entry,
   ) {
-    const item = scopeWindow(scopeId);
-    if (
-      item?.sidePreviewLayoutKey &&
-      !entry.isFolder &&
-      isDesktopArrowKey(event.key) &&
-      !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-    ) {
-      // 미리보기가 열려 있으면 아이콘에 초점이 있어도 같은 순서로 넘긴다(#45).
-      event.preventDefault();
-      event.stopPropagation();
-      moveFolderSidePreview(item, entry, event.key);
-      return true;
-    }
     return moveSelectionWithKeyboard(
       event,
       scopeId,
@@ -8068,32 +8117,7 @@ export default function FilesView({
                     event.preventDefault();
                     activateEntry(entry, scopeId, event.currentTarget);
                   }
-                  if (allowEdit && event.key === "F2") {
-                    event.preventDefault();
-                    openDialog(
-                      {
-                        kind: "rename",
-                        scopeId,
-                        entry,
-                        value: entry.name,
-                      },
-                      event.currentTarget,
-                    );
-                  }
-                  if (allowEdit && event.key === "Delete") {
-                    event.preventDefault();
-                    openDialog(
-                      { kind: "delete", scopeId, entry },
-                      event.currentTarget,
-                    );
-                  }
-                  if (
-                    event.key === "ContextMenu" ||
-                    (event.shiftKey && event.key === "F10")
-                  ) {
-                    event.preventDefault();
-                    openKeyboardMenu(event.currentTarget, scopeId, entry);
-                  }
+                  handleEntryShortcut(event, scopeId, entry);
                 }}
               >
                 <span className={styles.iconGlyph}>
@@ -8231,10 +8255,14 @@ export default function FilesView({
     chatWindow && !chatWindow.minimized ? chatWindow.z : 0,
   );
 
+  const narrow =
+    viewport.width > 0 && viewport.width < MOBILE_LAYOUT_MAX_WIDTH;
+
   // 창 제목줄·빈 곳·버튼을 눌러 초점이 미리보기나 아이콘을 떠나도 방향키가 계속 먹게,
   // 아무도 쓰지 않은 방향키는 맨 앞 창이 받는다(#45).
   const handleUnclaimedArrow = useEffectEvent((event: KeyboardEvent) => {
     if (
+      narrow ||
       event.defaultPrevented ||
       !isDesktopArrowKey(event.key) ||
       event.altKey ||
@@ -8269,9 +8297,7 @@ export default function FilesView({
       return;
     }
     const entries = windowVisibleEntries(item);
-    const previewed = entries.find(
-      (entry) => entry.layoutKey === item.sidePreviewLayoutKey,
-    );
+    const previewed = sidePreviewEntryOf(item);
     if (previewed && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       moveFolderSidePreview(item, previewed, event.key);
@@ -8288,7 +8314,7 @@ export default function FilesView({
   // 좁은 화면에서는 자유 배치 캔버스 대신 세로 목록을 쓴다. 데스크탑은 1280x720
   // 논리 좌표를 화면에 맞춰 축소하는데, 세로 모바일에서는 그 배율이 0.3까지
   // 떨어져 글자를 읽을 수 없다. 훅 순서를 지키려고 모든 훅 뒤에서 갈라진다.
-  if (viewport.width > 0 && viewport.width < MOBILE_LAYOUT_MAX_WIDTH) {
+  if (narrow) {
     return (
       <MobileFilesView
         locale={locale}
@@ -8756,10 +8782,9 @@ export default function FilesView({
                       event.stopPropagation();
                       closeFolderSidePreview(item.id, sidePreviewEntry);
                     }
-                    if (
-                      event.key === "Enter" &&
-                      event.target === event.currentTarget
-                    ) {
+                    if (event.target !== event.currentTarget) return;
+                    handleEntryShortcut(event, item.id, sidePreviewEntry);
+                    if (event.key === "Enter") {
                       event.preventDefault();
                       event.stopPropagation();
                       openPreview(
@@ -9364,7 +9389,7 @@ export default function FilesView({
                   key={`${previewWindow.entry.id}:${previewWindow.entry.modifiedAt}`}
                   entry={previewWindow.entry}
                   originalSrc={previewUrl(previewWindow.entry)}
-                  nearby={[]}
+                  nearby={previewWindowNearby()}
                   thenOriginal
                 />
               </div>

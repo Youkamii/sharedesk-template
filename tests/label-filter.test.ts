@@ -81,10 +81,10 @@ test("배선: 파일 우클릭 메뉴는 라벨 색, 아이콘에 색 띠, 폴�
 
   // 캔버스·옆 미리보기는 보이는 항목만 — 숨는 항목을 미리 보던 중이면 미리보기를 닫는다.
   assert.match(view, /function windowVisibleEntries\(item: DeskWindow\)/);
-  const preview = view.slice(view.indexOf("function moveFolderSidePreview"), view.indexOf("function openPreviewInScope"));
+  const preview = view.slice(view.indexOf("function previewFiles"), view.indexOf("function openPreviewInScope"));
   assert.match(preview, /windowVisibleEntries\(item\)/);
   assert.doesNotMatch(preview, /item\.data\.entries/);
-  assert.match(view, /folderImagePreviewEntries\(visibleEntries\)/);
+  assert.match(view, /previewFiles\(item\.id\)\.ordered/);
   const press = view.slice(view.indexOf("function pressLabelFilter"), view.indexOf("async function applyFolderColor"));
   assert.match(press, /sidePreviewLayoutKey: keepPreview \? item\.sidePreviewLayoutKey : null/);
   assert.match(view, /if \(visibleKeys && !visibleKeys\.has\(entry\.layoutKey\)\) return null;/);

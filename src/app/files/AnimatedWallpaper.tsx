@@ -73,8 +73,42 @@ export default function AnimatedWallpaper({
       canvas.hidden = reduced.matches || !draw;
       if (!canvas.hidden && !stopped) frame = window.requestAnimationFrame(tick);
     }
-    function onLost() {
+    // 절전 복귀나 그래픽 재시작으로 화면을 잃으면 고정 그림을 보이다가, 돌아오면 다시 켠다.
+    function onLost(event: Event) {
+      event.preventDefault();
       draw = null;
+      sync();
+    }
+
+    let images: HTMLImageElement[] = [];
+    function start() {
+      if (stopped || !gl || gl.isContextLost() || !images.length) return;
+      const program = buildProgram(gl, scene);
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 3, -1, -1, 3]),
+        gl.STATIC_DRAW,
+      );
+      const corner = gl.getAttribLocation(program, "corner");
+      gl.enableVertexAttribArray(corner);
+      gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+      images.forEach((image, unit) => {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.uniform1i(gl.getUniformLocation(program, unit ? "mask" : "art"), unit);
+      });
+      const time = gl.getUniformLocation(program, "t");
+      draw = (seconds) => {
+        gl.uniform1f(time, seconds % 3600);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      };
       sync();
     }
 
@@ -82,46 +116,22 @@ export default function AnimatedWallpaper({
       loadImage(src),
       loadImage(src.replace(/\.\w+$/, "-mask.png")),
     ])
-      .then((images) => {
-        if (stopped) return;
-        const program = buildProgram(gl, scene);
-        gl.useProgram(program);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(
-          gl.ARRAY_BUFFER,
-          new Float32Array([-1, -1, 3, -1, -1, 3]),
-          gl.STATIC_DRAW,
-        );
-        const corner = gl.getAttribLocation(program, "corner");
-        gl.enableVertexAttribArray(corner);
-        gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-        images.forEach((image, unit) => {
-          gl.activeTexture(gl.TEXTURE0 + unit);
-          gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-          gl.uniform1i(gl.getUniformLocation(program, unit ? "mask" : "art"), unit);
-        });
-        const time = gl.getUniformLocation(program, "t");
-        draw = (seconds) => {
-          gl.uniform1f(time, seconds % 3600);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
-        };
-        sync();
+      .then((loaded) => {
+        images = loaded;
+        start();
       })
       // 고정 그림이 이미 보이므로 알릴 것은 없고, 원인만 남긴다.
       .catch((error) => console.warn("움직이는 배경을 켜지 못했습니다", error));
 
     reduced.addEventListener("change", sync);
     canvas.addEventListener("webglcontextlost", onLost);
+    canvas.addEventListener("webglcontextrestored", start);
     return () => {
       stopped = true;
       window.cancelAnimationFrame(frame);
       reduced.removeEventListener("change", sync);
       canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", start);
     };
   }, [scene, src]);
 

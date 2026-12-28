@@ -838,19 +838,6 @@
   display: grid;
 }
 
-.previewImage img {
-  display: block;
-  grid-area: 1 / 1;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  object-fit: contain;
-}
-
-.previewImage img[data-loading="true"] {
-  opacity: 0;
-}
-
 .previewMedia {
   display: block;
 }
@@ -1357,7 +1344,10 @@
   animation: saveBlink 0.8s steps(2, end) infinite;
 }
 
+/* 크기 조절 모서리(.resizeEdge)보다 위 — 가장자리를 눌러도 버튼이 눌린다. */
 .windowControls {
+  position: relative;
+  z-index: 94;
   display: flex;
   gap: 3px;
   margin-left: auto;
@@ -1697,6 +1687,7 @@
   padding: 6px;
 }
 
+.previewImage img,
 .folderSidePreviewBody img {
   display: block;
   grid-area: 1 / 1;
@@ -1706,6 +1697,7 @@
   object-fit: contain;
 }
 
+.previewImage img[data-loading="true"],
 .folderSidePreviewBody img[data-loading="true"] {
   opacity: 0;
 }

@@ -21,8 +21,9 @@ function prefetch(urls: string) {
   for (const url of urls.split("\n")) if (url) new Image().src = url;
 }
 
-// 폴더 오른쪽 이미지 미리보기(#43)와 폰의 사진 보기(#44). 아이콘이 이미 받아 둔 작은 그림을 먼저 키워
-// 보여 주고, 칸에 맞는 크기의 그림이 오면 바꾼다. 원본은 썸네일이 없을 때만 받는다.
+// 폴더 오른쪽 미리보기(#43), 폰의 사진 보기(#44), 큰 사진 창(#45). 아이콘이 이미 받아 둔 작은
+// 그림을 먼저 키워 보여 주고, 화면에 맞는 크기의 그림이 오면 바꾼다. 원본은 썸네일이 없거나
+// 큰 창(thenOriginal)일 때만 받는다.
 export default function SidePreviewImage({
   entry,
   originalSrc,
@@ -66,24 +67,27 @@ export default function SidePreviewImage({
           onError={() => setSmallMissing(true)}
         />
       )}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        key={useOriginal ? "original" : "large"}
-        src={useOriginal || !large ? originalSrc : large}
-        alt={entry.name}
-        data-loading={sharp === "loading"}
-        onLoad={() => setSharp("ready")}
-        onError={() => {
-          if (useOriginal) setSharp("ready");
-          else setUseOriginal(true);
-        }}
-      />
+      {/* 원본이 오면 줄인 그림은 치운다 — 투명한 그림이 두 겹으로 비치지 않게. */}
+      {!originalReady && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          key={useOriginal ? "original" : "large"}
+          src={useOriginal || !large ? originalSrc : large}
+          alt={entry.name}
+          data-loading={sharp === "loading"}
+          onLoad={() => setSharp("ready")}
+          onError={() => {
+            if (useOriginal) setSharp("ready");
+            else setUseOriginal(true);
+          }}
+        />
+      )}
       {thenOriginal && !useOriginal && sharp === "ready" && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={originalSrc}
-          alt=""
-          aria-hidden="true"
+          alt={originalReady ? entry.name : ""}
+          aria-hidden={!originalReady}
           data-loading={!originalReady}
           onLoad={() => setOriginalReady(true)}
         />

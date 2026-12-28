@@ -19,7 +19,7 @@
   <a href="#what-is-sharedesk">What it is</a> ·
   <a href="#the-desk">Desk</a> ·
   <a href="#sharing-and-spaces">Sharing</a> ·
-  <a href="#four-wallpapers">Wallpapers</a> ·
+  <a href="#wallpapers">Wallpapers</a> ·
   <a href="#desktop-widget">Widget</a> ·
   <a href="#getting-started">Get started</a> ·
   <a href="#how-it-is-shared">How it is shared</a>
@@ -93,7 +93,7 @@ Open the `«` handle on the right edge of the desk. The sidebar holds links, rec
 
 <br clear="all" />
 
-## Four wallpapers
+## Wallpapers
 
 Everyone picks a wallpaper for their own screen; the choice is saved in that browser.
 

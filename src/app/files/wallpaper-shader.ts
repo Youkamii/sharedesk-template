@@ -5,15 +5,14 @@ import type { WallpaperScene } from "@/lib/wallpapers";
 // 마스크: 빨강 = 물, 초록 = 하늘과 먼 풍경, 파랑 = 불빛.
 export const SCENES: Record<
   WallpaperScene,
-  { fps: number; horizon: number; glintX: number; body: string }
+  { fps: number; horizon?: number; body: string }
 > = {
   tide: {
     fps: 15,
     horizon: 545,
-    glintX: 285,
     body: `
       col = water(p, m.r, 1.0);
-      col += glints(p) * m.r;
+      col += glints(p, 285.0) * m.r;
       col *= 1.0 + twinkle(p, col) * m.g;
       // 등대 불빛이 천천히 돌아온다.
       vec2 d = p - vec2(921.0, 508.0);
@@ -26,7 +25,6 @@ export const SCENES: Record<
   rain: {
     fps: 20,
     horizon: 780,
-    glintX: 900,
     body: `
       col = water(p, m.r, 0.45);
       col += ripples(p) * m.r;
@@ -38,8 +36,6 @@ export const SCENES: Record<
   },
   snow: {
     fps: 15,
-    horizon: 1024,
-    glintX: 0,
     body: `
       col = mix(col, vec3(0.86, 0.92, 1.0),
         max(max(snow(p, 34.0, 26.0, 3.0, 0.5) * 0.4 * m.g,
@@ -50,7 +46,6 @@ export const SCENES: Record<
   aurora: {
     fps: 15,
     horizon: 692,
-    glintX: 1200,
     body: `
       col = water(p, m.r, 0.6) * (1.0 + twinkle(p, col) * m.g);
       col += aurora(p) * m.g;
@@ -61,7 +56,6 @@ export const SCENES: Record<
   firefly: {
     fps: 15,
     horizon: 700,
-    glintX: 700,
     body: `
       col = water(p, m.r, 0.5);
       float mist = noise(vec2(p.x / 260.0 - t * 0.05, p.y / 60.0)) * noise(vec2(p.x / 90.0 + t * 0.03, p.y / 40.0));
@@ -80,7 +74,7 @@ void main() {
 }`;
 
 export function fragmentShader(scene: WallpaperScene) {
-  const { horizon, glintX, body } = SCENES[scene];
+  const { horizon = 1024, body } = SCENES[scene];
   return `
 precision highp float;
 varying vec2 uv;
@@ -89,7 +83,6 @@ uniform sampler2D mask;
 uniform float t;
 const vec2 SIZE = vec2(1536.0, 1024.0);
 const float HORIZON = ${horizon.toFixed(1)};
-const float GLINT_X = ${glintX.toFixed(1)};
 
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -138,16 +131,19 @@ vec3 water(vec2 p, float amount, float strength) {
   return col + vec3(0.13, 0.21, 0.31) * crest * (0.4 + 0.3 * d) * strength;
 }
 // 달빛 길 위에서 잘게 부서지는 반짝임.
-vec3 glints(vec2 p) {
+vec3 glints(vec2 p, float moonX) {
   float d = nearness(p);
   vec2 cell = floor(vec2((p.x + shift(p, 1.0)) / (6.0 + 12.0 * d), p.y / 3.0));
   float phase = hash(cell);
   float lit = step(0.80 + 0.09 * d, hash(cell + floor(t * 2.2 + phase * 9.0) * 7.0));
-  float path = exp(-pow((p.x - GLINT_X) / (26.0 + 120.0 * d), 2.0));
+  float path = exp(-pow((p.x - moonX) / (26.0 + 120.0 * d), 2.0));
   return vec3(0.8, 0.82, 0.68) * lit * path * (0.75 - 0.4 * d);
 }
 float twinkle(vec2 p, vec3 col) {
   float bright = smoothstep(0.3, 0.6, max(col.r, col.b));
+  // 둘레가 어두운 작은 점만 별이다 — 달·구름·눈 덮인 산은 반짝이지 않는다.
+  vec3 around = max(max(art3(p + vec2(9, 0)), art3(p - vec2(9, 0))), max(art3(p + vec2(0, 9)), art3(p - vec2(0, 9))));
+  bright *= step(max(around.r, around.b), 0.36);
   float phase = hash(floor(p / 12.0)) * 40.0;
   return bright * (0.55 * sin(t * (0.8 + fract(phase) * 1.6) + phase) - 0.15);
 }
