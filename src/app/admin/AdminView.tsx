@@ -32,6 +32,11 @@ import {
 } from "@/lib/roles";
 import type { User } from "@/lib/users";
 import { isCliSession } from "@/lib/cli-session";
+import {
+  WALLPAPER_STORAGE_KEY,
+  WALLPAPERS,
+  type WallpaperId,
+} from "@/lib/wallpapers";
 import styles from "./admin.module.css";
 import PublicFoldersPanel from "./PublicFoldersPanel";
 import type { ActivityAction, ActivityEntry } from "@/lib/activity";
@@ -92,16 +97,6 @@ const ACTIVITY_LABELS: Record<ActivityAction, string> = {
 const THEMES = [{ id: "classic", name: "기본" }] as const;
 type ThemeId = (typeof THEMES)[number]["id"];
 
-// 바탕화면은 개인 취향이라 FilesView와 같은 localStorage 키에 저장한다.
-// 파일 화면이 다음 로드 때 이 값을 읽어 반영한다 (FilesView.tsx와 리터럴 일치).
-const WALLPAPER_STORAGE_KEY = "sharedesk.wallpaper";
-const WALLPAPERS = [
-  { id: "dusk", name: "해 질 녘", src: "/art/sharedesk-dusk.png" },
-  { id: "night", name: "깊은 밤", src: "/art/wall-night.png" },
-  { id: "dawn", name: "여명", src: "/art/wall-dawn.png" },
-  { id: "tide", name: "밤바다", src: "/art/wall-tide.png" },
-] as const;
-type WallpaperId = (typeof WALLPAPERS)[number]["id"];
 
 const STATUS_LABEL: Record<User["status"], string> = {
   pending: "코드 입력 대기",
@@ -2200,6 +2195,7 @@ export default function AdminView({ locale, space, hasMemberRoster }: {
                         />
                         <span className={styles.wallpaperName}>
                           {t(wallpaper.name)}
+                          {wallpaper.scene && ` · ${t("움직임")}`}
                           {wallpaperId === wallpaper.id && (
                             <span className={styles.wallpaperCheck}>
                               {t("현재 선택")}

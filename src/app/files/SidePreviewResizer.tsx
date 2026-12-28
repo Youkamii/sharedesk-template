@@ -45,6 +45,8 @@ export default function SidePreviewResizer({
     if (!drag.current) return;
     drag.current = null;
     onCommit(measure(event.currentTarget).width);
+    // 너비를 맞춘 뒤 곧바로 방향키로 넘길 수 있게 초점을 미리보기로 돌려준다(#45).
+    (event.currentTarget.previousElementSibling as HTMLElement).focus();
   }
 
   return (

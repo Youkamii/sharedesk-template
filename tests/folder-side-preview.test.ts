@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  adjacentFolderImagePreviewKey,
   folderImagePreviewEntries,
   nearbyFolderImages,
+  nextPreviewKey,
 } from "../src/lib/client/folder-side-preview";
 
 const entries = [
@@ -45,10 +45,33 @@ test("미리 받을 이미지는 지금 것에서 가까운 순서이고 목록 
   assert.deepEqual(nearbyFolderImages(["a"], 0, 2), []);
 });
 
-test("방향키 탐색은 인접 이미지로 이동하고 양 끝에서는 멈춘다", () => {
-  assert.equal(adjacentFolderImagePreviewKey(entries, "first", 1), "second");
-  assert.equal(adjacentFolderImagePreviewKey(entries, "second", -1), "first");
-  assert.equal(adjacentFolderImagePreviewKey(entries, "first", -1), null);
-  assert.equal(adjacentFolderImagePreviewKey(entries, "second", 1), null);
-  assert.equal(adjacentFolderImagePreviewKey(entries, "missing", 1), "first");
+// 두 줄짜리 화면. 이름 순서와 놓인 자리가 다르다.
+const icon = (layoutKey: string, x: number, y: number) => ({
+  layoutKey,
+  x,
+  y,
+  width: 100,
+  height: 100,
+});
+const icons = [
+  icon("last", 200, 0),
+  icon("a", 0, 0),
+  icon("b", 100, 0),
+  icon("c", 0, 120),
+];
+
+test("방향키 탐색은 놓인 순서로 모든 파일을 지나고 맨 끝에서만 멈춘다", () => {
+  assert.equal(nextPreviewKey(icons, "a", "ArrowRight"), "b");
+  assert.equal(nextPreviewKey(icons, "last", "ArrowRight"), "c");
+  assert.equal(nextPreviewKey(icons, "c", "ArrowLeft"), "last");
+  assert.equal(nextPreviewKey(icons, "c", "ArrowRight"), null);
+  assert.equal(nextPreviewKey(icons, "a", "ArrowLeft"), null);
+  assert.equal(nextPreviewKey(icons, "missing", "ArrowRight"), "a");
+});
+
+test("위아래는 가까운 줄로 가고 그쪽에 줄이 없으면 앞뒤로 넘긴다", () => {
+  assert.equal(nextPreviewKey(icons, "a", "ArrowDown"), "c");
+  assert.equal(nextPreviewKey(icons, "c", "ArrowUp"), "a");
+  assert.equal(nextPreviewKey(icons, "b", "ArrowUp"), "a");
+  assert.equal(nextPreviewKey(icons, "c", "ArrowDown"), null);
 });

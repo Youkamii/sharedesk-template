@@ -52,45 +52,14 @@
   image-rendering: pixelated;
 }
 
-.tideObjects {
+.wallpaperMotion {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  overflow: hidden;
-  mix-blend-mode: screen;
-  pointer-events: none;
-}
-
-.tideStars,
-.tideWaveTexture {
+  object-fit: cover;
   image-rendering: pixelated;
-}
-
-.tideStars {
-  opacity: 0.36;
-  will-change: opacity;
-  animation: tideStars 8.6s steps(12, end) infinite;
-}
-
-.tideWaveFar,
-.tideWaveMid,
-.tideWaveNear {
-  transform-box: fill-box;
-  transform-origin: 24% 0;
-  will-change: opacity, transform;
-}
-
-.tideWaveFar {
-  animation: tideWaveFar 7.8s steps(16, end) infinite;
-}
-
-.tideWaveMid {
-  animation: tideWaveMid 6.6s steps(16, end) -2.2s infinite;
-}
-
-.tideWaveNear {
-  animation: tideWaveNear 5.6s steps(16, end) -3.7s infinite;
+  pointer-events: none;
 }
 
 .wallpaper::after {
@@ -99,119 +68,6 @@
   inset: 0;
   background: rgb(8 13 31 / 12%);
   pointer-events: none;
-}
-
-@keyframes tideWaveFar {
-  0% {
-    opacity: 0;
-    transform: translateY(-2px) scaleY(0.99);
-  }
-
-  18% {
-    opacity: 0.22;
-  }
-
-  54% {
-    opacity: 0.56;
-    transform: translateY(2px) scaleY(1.01);
-  }
-
-  78% {
-    opacity: 0.3;
-  }
-
-  100% {
-    opacity: 0;
-    transform: translateY(7px) scaleY(1.025);
-  }
-}
-
-@keyframes tideWaveMid {
-  0% {
-    opacity: 0;
-    transform: translateY(-3px) scaleY(0.985);
-  }
-
-  20% {
-    opacity: 0.28;
-  }
-
-  56% {
-    opacity: 0.64;
-    transform: translateY(5px) scaleY(1.02);
-  }
-
-  80% {
-    opacity: 0.34;
-  }
-
-  100% {
-    opacity: 0;
-    transform: translateY(13px) scaleY(1.055);
-  }
-}
-
-@keyframes tideWaveNear {
-  0% {
-    opacity: 0;
-    transform: translateY(-4px) scaleY(0.98);
-  }
-
-  22% {
-    opacity: 0.3;
-  }
-
-  58% {
-    opacity: 0.66;
-    transform: translateY(8px) scaleY(1.035);
-  }
-
-  82% {
-    opacity: 0.36;
-  }
-
-  100% {
-    opacity: 0;
-    transform: translateY(22px) scaleY(1.09);
-  }
-}
-
-@keyframes tideStars {
-  0%,
-  100% {
-    opacity: 0.3;
-  }
-
-  31% {
-    opacity: 0.42;
-  }
-
-  59% {
-    opacity: 0.34;
-  }
-
-  83% {
-    opacity: 0.39;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tideStars,
-  .tideWaveFar,
-  .tideWaveMid,
-  .tideWaveNear {
-    animation: none;
-  }
-
-  .tideStars {
-    opacity: 0.36;
-  }
-
-  .tideWaveFar,
-  .tideWaveMid,
-  .tideWaveNear {
-    opacity: 0.5;
-  }
 }
 
 .topBar {
@@ -978,9 +834,29 @@
   background: #fff8e7;
 }
 
-.previewImage,
+.previewImage {
+  display: grid;
+}
+
+.previewImage img {
+  display: block;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.previewImage img[data-loading="true"] {
+  opacity: 0;
+}
+
 .previewMedia {
   display: block;
+}
+
+.previewImage,
+.previewMedia {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -1867,29 +1743,63 @@
   white-space: nowrap;
 }
 
-.resizeHandle {
+/* 창의 네 변과 네 모서리(#46). 모서리가 변보다 위에 놓인다. */
+.resizeEdge {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 5;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  cursor: nwse-resize;
+  z-index: 92;
   touch-action: none;
 }
 
-.resizeHandle::before {
+.resizeEdge[data-edge="n"], .resizeEdge[data-edge="s"] {
+  right: 0;
+  left: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resizeEdge[data-edge="e"], .resizeEdge[data-edge="w"] {
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resizeEdge[data-edge^="n"] { top: 0; }
+.resizeEdge[data-edge^="s"] { bottom: 0; }
+.resizeEdge[data-edge$="e"] { right: 0; }
+.resizeEdge[data-edge$="w"] { left: 0; }
+
+.resizeEdge[data-edge="ne"], .resizeEdge[data-edge="nw"],
+.resizeEdge[data-edge="se"], .resizeEdge[data-edge="sw"] {
+  z-index: 93;
+  width: 12px;
+  height: 12px;
+}
+
+.resizeEdge[data-edge="ne"], .resizeEdge[data-edge="sw"] { cursor: nesw-resize; }
+.resizeEdge[data-edge="nw"], .resizeEdge[data-edge="se"] { cursor: nwse-resize; }
+
+.resizeEdge[data-edge="se"] {
+  width: 22px;
+  height: 22px;
+}
+
+.resizeEdge[data-edge="se"]::before {
   content: "";
   position: absolute;
   right: 2px;
   bottom: 2px;
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border-right: 3px double #5e5361;
   border-bottom: 3px double #5e5361;
+}
+
+/* 손가락으로 끌 때는 잡는 폭을 넓힌다. */
+@media (pointer: coarse) {
+  .resizeEdge[data-edge="n"], .resizeEdge[data-edge="s"] { height: 10px; }
+  .resizeEdge[data-edge="e"], .resizeEdge[data-edge="w"] { width: 10px; }
+  .resizeEdge[data-edge="se"] { width: 32px; height: 32px; }
 }
 
 .taskBar {

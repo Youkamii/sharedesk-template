@@ -27,16 +27,20 @@ export default function SidePreviewImage({
   entry,
   originalSrc,
   nearby,
+  thenOriginal = false,
 }: {
   entry: PreviewImage;
   originalSrc: string;
   // 가까운 순서. 작은 그림은 전부, 큰 그림은 바로 옆 둘만 미리 받는다.
   nearby: readonly PreviewImage[];
+  // 큰 창에서는 줄인 그림을 보여 준 뒤 원본까지 받아 또렷하게 바꾼다.
+  thenOriginal?: boolean;
 }) {
   const large = largeUrl(entry);
   const [sharp, setSharp] = useState<"loading" | "ready">("loading");
   const [useOriginal, setUseOriginal] = useState(large === null);
   const [smallMissing, setSmallMissing] = useState(false);
+  const [originalReady, setOriginalReady] = useState(false);
 
   // 방향키로 빠르게 넘겨도 작은 그림은 늘 먼저 와 있게 한다. 큰 그림은 지금 것을
   // 다 받은 뒤에 받아, 보고 있는 그림의 회선을 뺏지 않는다.
@@ -74,6 +78,16 @@ export default function SidePreviewImage({
           else setUseOriginal(true);
         }}
       />
+      {thenOriginal && !useOriginal && sharp === "ready" && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={originalSrc}
+          alt=""
+          aria-hidden="true"
+          data-loading={!originalReady}
+          onLoad={() => setOriginalReady(true)}
+        />
+      )}
     </>
   );
 }

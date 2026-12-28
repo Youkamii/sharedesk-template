@@ -1,0 +1,43 @@
+export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+export const RESIZE_EDGES: readonly ResizeEdge[] = [
+  "n", "s", "e", "w", "ne", "nw", "se", "sw",
+];
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+function between(value: number, min: number, max: number) {
+  return Math.min(Math.max(min, max), Math.max(min, value));
+}
+
+// 끄는 변만 움직이고 반대쪽 변은 제자리에 둔다(#46). limits는 창이 넘을 수 없는 화면 안쪽 선이다.
+export function resizeWindowRect(
+  origin: Rect,
+  edge: ResizeEdge,
+  delta: { x: number; y: number },
+  limits: {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    minWidth: number;
+    minHeight: number;
+  },
+): Rect {
+  let { x, y, width, height } = origin;
+  if (edge.includes("e")) {
+    width = between(width + delta.x, limits.minWidth, limits.right - x);
+  } else if (edge.includes("w")) {
+    const right = origin.x + origin.width;
+    width = between(width - delta.x, limits.minWidth, right - limits.left);
+    x = right - width;
+  }
+  if (edge.includes("s")) {
+    height = between(height + delta.y, limits.minHeight, limits.bottom - y);
+  } else if (edge.includes("n")) {
+    const bottom = origin.y + origin.height;
+    height = between(height - delta.y, limits.minHeight, bottom - limits.top);
+    y = bottom - height;
+  }
+  return { x, y, width, height };
+}

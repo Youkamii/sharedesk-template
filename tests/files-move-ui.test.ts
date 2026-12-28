@@ -945,12 +945,11 @@ test("열린 폴더는 이미지와 GIF를 우측에서 보고 방향키로 넘�
 
   assert.match(source, /sidePreviewLayoutKey: string \| null/);
   // 라벨 필터(#16 C-7)가 걸리면 보이는 항목 안에서만 넘긴다.
-  assert.match(source, /folderImagePreviewEntries\(visibleEntries\)/);
-  assert.match(source, /const visibleEntries = windowVisibleEntries\(item\);/);
+  assert.match(source, /\(item \? windowVisibleEntries\(item\) : entries\)/);
   assert.match(source, /data-folder-side-preview=\{item\.id\}/);
-  assert.match(source, /event\.key === "ArrowLeft" \|\| event\.key === "ArrowRight"/);
-  assert.match(source, /event\.key === "ArrowUp" \|\| event\.key === "ArrowDown"/);
-  assert.match(source, /adjacentFolderImagePreviewKey\(/);
+  assert.match(source, /nextPreviewKey\(/);
+  // 초점이 미리보기를 떠나도 맨 앞 창이 방향키를 받는다(#45).
+  assert.match(source, /moveFolderSidePreview\(item, previewed, event\.key\)/);
   assert.match(source, /aria-label=\{t\("폴더 미리보기 닫기"\)\}/);
   assert.match(
     source,

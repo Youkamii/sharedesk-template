@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { fragmentShader } from "../src/app/files/wallpaper-shader";
+import { WALLPAPERS } from "../src/lib/wallpapers";
 
 const root = new URL("../", import.meta.url);
 
 test("dawn wallpaper keeps its id while using the accurate dawn-light label", async () => {
   const [source, readme, koReadme] = await Promise.all([
-    readFile(new URL("src/app/files/FilesView.tsx", root), "utf8"),
+    readFile(new URL("src/lib/wallpapers.ts", root), "utf8"),
     readFile(new URL("README.md", root), "utf8"),
     readFile(new URL("README.ko.md", root), "utf8"),
   ]);
@@ -30,57 +32,38 @@ test("dawn wallpaper keeps its id while using the accurate dawn-light label", as
   assert.doesNotMatch(koReadme, /새벽 바탕화면/);
 });
 
-for (const name of [
-  "wall-night.png",
-  "wall-dawn.png",
-  "wall-tide.png",
-  "wall-tide-base.png",
-  "wall-tide-stars.png",
-  "wall-tide-waves.png",
-]) {
-  test(`${name} is a full-size PNG wallpaper`, async () => {
-    const image = await readFile(new URL(`public/art/${name}`, root));
+// WebP(VP8)와 PNG 머리에서 그림 크기를 읽는다.
+function imageSize(image: Buffer): [number, number] {
+  if (image.subarray(8, 16).toString("latin1") === "WEBPVP8 ") {
+    return [image.readUInt16LE(26) & 0x3fff, image.readUInt16LE(28) & 0x3fff];
+  }
+  assert.deepEqual([...image.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  return [image.readUInt32BE(16), image.readUInt32BE(20)];
+}
 
-    assert.deepEqual([...image.subarray(0, 8)], [
-      137, 80, 78, 71, 13, 10, 26, 10,
-    ]);
-    assert.ok(image.readUInt32BE(16) >= 1_500);
-    assert.ok(image.readUInt32BE(20) >= 1_000);
+for (const wallpaper of WALLPAPERS) {
+  test(`${wallpaper.id} 배경 그림이 화면을 채울 크기로 있다`, async () => {
+    const file = (src: string) => readFile(new URL(`public${src}`, root));
+    const [width, height] = imageSize(await file(wallpaper.src));
+    assert.ok(width >= 1_500 && height >= 990);
+    if (!wallpaper.scene) return;
+    // 움직이는 배경은 그림과 자리가 똑같은 마스크가 있어야 물·하늘·불빛이 어긋나지 않는다.
+    assert.deepEqual([width, height], [1_536, 1_024]);
+    assert.deepEqual(
+      imageSize(await file(wallpaper.src.replace(/\.\w+$/, "-mask.png"))),
+      [1_536, 1_024],
+    );
+    assert.match(fragmentShader(wallpaper.scene), /void main\(\)/);
   });
 }
 
-test("night tide keeps its base, stars, and waves in separate layers", async () => {
-  const [source, css] = await Promise.all([
+test("움직이는 배경은 동작 줄이기와 그래픽 미지원에서 고정 그림을 남긴다", async () => {
+  const [view, motion] = await Promise.all([
     readFile(new URL("src/app/files/FilesView.tsx", root), "utf8"),
-    readFile(new URL("src/app/files/desktop.module.css", root), "utf8"),
+    readFile(new URL("src/app/files/AnimatedWallpaper.tsx", root), "utf8"),
   ]);
-  const tideWaveKeyframes = css.slice(
-    css.indexOf("@keyframes tideWaveFar"),
-    css.indexOf("@keyframes tideStars"),
-  );
-
-  assert.match(
-    source,
-    /\{ id: "tide", name: "밤바다", src: "\/art\/wall-tide-base\.png" \}/,
-  );
-  assert.match(source, /viewBox="0 0 1536 1024"/);
-  assert.match(source, /preserveAspectRatio="xMidYMid slice"/);
-  assert.match(source, /id="tide-ocean-clip"/);
-  assert.match(
-    source,
-    /M0 550H810V700L785 780L745 860L680 925H320L260 880L210 820L140 760L0 730Z/,
-  );
-  assert.match(source, /className=\{styles\.tideStars\}/);
-  assert.match(source, /className=\{styles\.tideWaveFar\}/);
-  assert.match(source, /className=\{styles\.tideWaveMid\}/);
-  assert.match(source, /className=\{styles\.tideWaveNear\}/);
-  assert.match(source, /href="\/art\/wall-tide-stars\.png"/);
-  assert.match(source, /href="\/art\/wall-tide-waves\.png"/);
-  assert.match(css, /@keyframes tideStars/);
-  assert.match(css, /@keyframes tideWaveFar/);
-  assert.match(css, /@keyframes tideWaveMid/);
-  assert.match(css, /@keyframes tideWaveNear/);
-  assert.match(css, /transform: translateY\(22px\) scaleY\(1\.09\)/);
-  assert.doesNotMatch(tideWaveKeyframes, /scaleX|translateX|background-position/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(view, /style=\{\{ backgroundImage: `url\(\$\{wallpaper\.src\}\)` \}\}/);
+  assert.match(motion, /prefers-reduced-motion: reduce/);
+  assert.match(motion, /if \(!gl\) return;/);
+  assert.match(motion, /webglcontextlost/);
 });

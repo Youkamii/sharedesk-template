@@ -55,10 +55,11 @@ export const EN_FILES: Record<string, string> = {
   "폴더 메모": "Folder note",
   "{count}개 항목": "{count} items",
   "{count}개 항목 선택": "{count} items selected",
-  "창 크기 변경": "Resize window",
 
   // 폴더 우측 미리보기
   "{name} 폴더 미리보기": "{name} folder preview",
+  "이전 파일": "Previous file",
+  "다음 파일": "Next file",
   "이전 이미지": "Previous image",
   "미리보기 너비 조절": "Resize preview",
   "원본 열기": "Open original",
@@ -199,6 +200,12 @@ export const EN_FILES: Record<string, string> = {
   "깊은 밤": "Deep Night",
   "여명": "Dawn",
   "밤바다": "Night Tide",
+  "벚꽃 오후": "Blossom Afternoon",
+  "가을 간이역": "Autumn Station",
+  "비 오는 골목": "Rainy Alley",
+  "눈 내리는 산장": "Snowy Cabin",
+  "오로라 호수": "Aurora Lake",
+  "반딧불 숲": "Firefly Forest",
 
   // 파일 이동·배치 알림
   "다른 사람이 먼저 옮긴 위치를 반영했습니다":

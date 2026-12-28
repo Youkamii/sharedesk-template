@@ -9,6 +9,7 @@ import type {
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -34,10 +35,12 @@ import {
 } from "@/lib/client/batch-selection";
 import {
   isDesktopArrowKey,
+  desktopSpatialLayoutKeys,
   moveDesktopKeyboardSelection,
   reconcileDesktopKeyboardSelection,
   shouldIgnoreDesktopSelectionKeydown,
   toggleDesktopSelectionKey,
+  type DesktopArrowKey,
   type DesktopKeyboardSelectionState,
   type DesktopSelectableIcon,
 } from "@/lib/client/desktop-keyboard-selection";
@@ -60,9 +63,9 @@ import {
   type DownloadItem,
 } from "@/lib/client/download-queue";
 import {
-  adjacentFolderImagePreviewKey,
   folderImagePreviewEntries,
   nearbyFolderImages,
+  nextPreviewKey,
 } from "@/lib/client/folder-side-preview";
 import {
   collectDroppedTree,
@@ -175,6 +178,17 @@ import LanguageMenu from "../LanguageToggle";
 import EntryThumbnail from "./EntryThumbnail";
 import SidePreviewImage from "./SidePreviewImage";
 import SidePreviewResizer from "./SidePreviewResizer";
+import AnimatedWallpaper from "./AnimatedWallpaper";
+import {
+  WALLPAPER_STORAGE_KEY,
+  WALLPAPERS,
+  type WallpaperId,
+} from "@/lib/wallpapers";
+import {
+  RESIZE_EDGES,
+  type ResizeEdge,
+  resizeWindowRect,
+} from "@/lib/client/window-resize";
 import PixelFileIcon from "./PixelFileIcon";
 import UploadPanel from "./UploadPanel";
 import ShareDialog from "./ShareDialog";
@@ -238,6 +252,8 @@ type TrashEntry = Entry & { version: string; trashedAt: string | null };
 type PreviewWindowState = {
   instanceId: number;
   entry: Entry;
+  // 방향키로 넘길 목록이 있는 자리(바탕화면이나 폴더 창). 검색 결과처럼 자리가 없으면 null.
+  scopeId: string | null;
   kind: PreviewKind;
   x: number;
   y: number;
@@ -481,18 +497,10 @@ const ROOT_SCOPE = "desktop";
 // 창을 "뒤로 보내기"할 때의 z — 모든 창(zRef는 20부터) 뒤, 휴지통(z-index 10) 앞.
 const BACK_WINDOW_Z = 11;
 // 배경은 개인 취향이라 공유 상태가 아닌 localStorage에 저장한다 (왕복 0·충돌 0).
-const WALLPAPER_STORAGE_KEY = "sharedesk.wallpaper";
 const DOWNLOAD_FIRST_STORAGE_KEY = "sharedesk.download-first";
 const SIDE_PREVIEW_WIDTH_STORAGE_KEY = "sharedesk.side-preview-width";
 // 옆 미리보기에서 작은 그림을 미리 받아 둘 앞뒤 장수.
 const SIDE_PREVIEW_NEARBY = 8;
-const WALLPAPERS = [
-  { id: "dusk", name: "해 질 녘", src: "/art/sharedesk-dusk.png" },
-  { id: "night", name: "깊은 밤", src: "/art/wall-night.png" },
-  { id: "dawn", name: "여명", src: "/art/wall-dawn.png" },
-  { id: "tide", name: "밤바다", src: "/art/wall-tide-base.png" },
-] as const;
-type WallpaperId = (typeof WALLPAPERS)[number]["id"];
 const TOP_BAR = 34;
 const TASK_BAR = 48;
 const ICON_WIDTH = 88;
@@ -1250,6 +1258,8 @@ export default function FilesView({
   );
   // SSR과 첫 하이드레이션은 기본 배경으로 그리고, 저장된 선택은 마운트 후 적용한다.
   const [wallpaperId, setWallpaperId] = useState<WallpaperId>("dusk");
+  const wallpaper =
+    WALLPAPERS.find((w) => w.id === wallpaperId) ?? WALLPAPERS[0];
 
   rootDataRef.current = rootData;
   windowsRef.current = deskWindows;
@@ -4058,6 +4068,7 @@ export default function FilesView({
   function openPreview(
     entry: Entry,
     keyboardOpener?: { element: HTMLElement; scopeId: string },
+    scopeId: string | null = null,
   ) {
     const kind = previewKindOf(entry);
     if (!kind) {
@@ -4088,6 +4099,7 @@ export default function FilesView({
     setPreviewWindow({
       instanceId,
       entry,
+      scopeId,
       kind,
       x: clamp(
         (logicalViewport.width - previewWidth) / 2,
@@ -4324,19 +4336,23 @@ export default function FilesView({
   }
 
   function syncFolderSidePreview(windowId: string, entry: Entry) {
-    if (windowId === ROOT_SCOPE || !scopeWindow(windowId)) return false;
-    const isImage = previewKindOf(entry) === "image";
+    const target = scopeWindow(windowId);
+    if (windowId === ROOT_SCOPE || !target) return false;
+    // 열려 있는 미리보기는 영상·문서를 골라도 닫지 않고 그 파일을 이어서 보여 준다(#45).
+    const opened =
+      previewKindOf(entry) === "image" ||
+      (!entry.isFolder && target.sidePreviewLayoutKey !== null);
     setDeskWindows((current) =>
       current.map((item) =>
         item.id === windowId
           ? {
               ...item,
-              sidePreviewLayoutKey: isImage ? entry.layoutKey : null,
+              sidePreviewLayoutKey: opened ? entry.layoutKey : null,
             }
           : item,
       ),
     );
-    return isImage;
+    return opened;
   }
 
   function closeFolderSidePreview(windowId: string, entry?: Entry) {
@@ -4354,57 +4370,100 @@ export default function FilesView({
     }
   }
 
+  // 미리보기로 넘겨 볼 파일들(폴더 제외)을 화면에 놓인 순서로. 라벨 필터(#16 C-7)로
+  // 숨은 항목은 건너뛴다 — 보이는 것끼리만 넘긴다.
+  function previewFiles(scopeId: string) {
+    const item = scopeWindow(scopeId);
+    const entries = item ? item.data.entries : scopeData(scopeId)?.entries ?? [];
+    const files = new Map(
+      (item ? windowVisibleEntries(item) : entries)
+        .filter((entry) => !entry.isFolder)
+        .map((entry) => [entry.layoutKey, entry]),
+    );
+    const icons = keyboardSelectableIcons(scopeId, entries).filter((icon) =>
+      files.has(icon.layoutKey),
+    );
+    return {
+      icons,
+      ordered: desktopSpatialLayoutKeys(icons).map((key) => files.get(key)!),
+    };
+  }
+
+  function selectPreviewedEntry(scopeId: string, entry: Entry) {
+    applyKeyboardSelection(scopeId, {
+      selectedLayoutKeys: [entry.layoutKey],
+      anchorLayoutKey: entry.layoutKey,
+      focusLayoutKey: entry.layoutKey,
+    });
+    findEntryButton(scopeId, entry.id)?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }
+
   function moveFolderSidePreview(
     item: DeskWindow,
     entry: Entry,
-    direction: -1 | 1 | "ArrowUp" | "ArrowDown",
+    arrow: DesktopArrowKey,
   ) {
-    // 라벨 필터(#16 C-7)로 숨은 이미지는 건너뛴다 — 보이는 것끼리만 넘긴다.
-    const visibleEntries = windowVisibleEntries(item);
-    const imageKeys = new Set(
-      folderImagePreviewEntries(visibleEntries).map((image) => image.layoutKey),
-    );
-    // 위아래는 화면에 놓인 자리에서 바로 윗줄·아랫줄의 이미지로 간다.
-    const nextLayoutKey =
-      typeof direction === "number"
-        ? adjacentFolderImagePreviewKey(
-            visibleEntries,
-            entry.layoutKey,
-            direction,
-          )
-        : moveDesktopKeyboardSelection(
-            keyboardSelectableIcons(item.id, visibleEntries).filter((icon) =>
-              imageKeys.has(icon.layoutKey),
-            ),
-            {
-              selectedLayoutKeys: [entry.layoutKey],
-              anchorLayoutKey: entry.layoutKey,
-              focusLayoutKey: entry.layoutKey,
-            },
-            direction,
-          ).focusLayoutKey;
-    if (!nextLayoutKey || nextLayoutKey === entry.layoutKey) return;
-    const nextEntry = visibleEntries.find(
+    const { icons, ordered } = previewFiles(item.id);
+    const nextLayoutKey = nextPreviewKey(icons, entry.layoutKey, arrow);
+    const nextEntry = ordered.find(
       (candidate) => candidate.layoutKey === nextLayoutKey,
     );
+    // 맨 끝이라 넘어갈 것이 없어도 초점은 미리보기에 남긴다.
+    focusFolderSidePreview(item.id);
     if (!nextEntry) return;
     setDeskWindows((current) =>
       current.map((value) =>
         value.id === item.id
-          ? { ...value, sidePreviewLayoutKey: nextLayoutKey }
+          ? { ...value, sidePreviewLayoutKey: nextEntry.layoutKey }
           : value,
       ),
     );
-    applyKeyboardSelection(item.id, {
-      selectedLayoutKeys: [nextLayoutKey],
-      anchorLayoutKey: nextLayoutKey,
-      focusLayoutKey: nextLayoutKey,
-    });
-    findEntryButton(item.id, nextEntry.id)?.scrollIntoView({
-      block: "nearest",
-      inline: "nearest",
-    });
-    focusFolderSidePreview(item.id);
+    selectPreviewedEntry(item.id, nextEntry);
+  }
+
+  // 큰 창은 사진과 영상끼리 넘긴다 — 문서는 창 안의 뷰어가 방향키를 쓴다.
+  function movePreviewWindowEntry(arrow: DesktopArrowKey) {
+    if (!previewWindow?.scopeId) return;
+    const { scopeId, entry } = previewWindow;
+    const { icons, ordered } = previewFiles(scopeId);
+    const media = new Map(
+      ordered.flatMap((file) => {
+        const kind = previewKindOf(file);
+        return kind === "image" || kind === "video"
+          ? [[file.layoutKey, { file, kind }] as const]
+          : [];
+      }),
+    );
+    if (!media.has(entry.layoutKey)) return;
+    const next = media.get(
+      nextPreviewKey(
+        icons.filter((icon) => media.has(icon.layoutKey)),
+        entry.layoutKey,
+        arrow,
+      ) ?? "",
+    );
+    if (!next) return;
+    const instanceId = beginPreviewInstance();
+    setPreviewWindow((current) =>
+      current
+        ? { ...current, instanceId, entry: next.file, kind: next.kind }
+        : current,
+    );
+    selectPreviewedEntry(scopeId, next.file);
+    // 폴더의 옆 미리보기도 같은 파일로 맞추고, 닫으면 거기서 이어서 넘기게 한다.
+    const sidePreview = scopeWindow(scopeId)?.sidePreviewLayoutKey
+      ? document.querySelector<HTMLElement>(
+          `[data-folder-side-preview="${scopeId}"]`,
+        )
+      : null;
+    if (sidePreview) syncFolderSidePreview(scopeId, next.file);
+    const element = sidePreview ?? findEntryButton(scopeId, next.file.id);
+    if (element) {
+      previewOpenerRef.current = { element, scopeId, entryId: next.file.id };
+    }
   }
 
   function openPreviewInScope(
@@ -4416,6 +4475,7 @@ export default function FilesView({
     openPreview(
       entry,
       keyboardOpener ? { element: keyboardOpener, scopeId } : undefined,
+      scopeId,
     );
   }
 
@@ -4804,32 +4864,37 @@ export default function FilesView({
   }
 
   function resizeWindow(
-    event: ReactPointerEvent<HTMLButtonElement>,
+    event: ReactPointerEvent<HTMLElement>,
     item: DeskWindow,
+    edge: ResizeEdge,
   ) {
-    if (item.maximized) return;
+    if (item.maximized || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     focusWindow(item.id);
     const startX = event.clientX;
     const startY = event.clientY;
-    const originWidth = item.width;
-    const originHeight = item.height;
 
     const onMove = (next: PointerEvent) => {
-      const width = clamp(
-        originWidth + logicalPointerDelta(next.clientX - startX, uiScale),
-        390,
-        Math.max(390, logicalViewport.width - item.x - 6),
-      );
-      const height = clamp(
-        originHeight + logicalPointerDelta(next.clientY - startY, uiScale),
-        300,
-        Math.max(300, logicalViewport.height - TASK_BAR - item.y - 6),
+      const rect = resizeWindowRect(
+        item,
+        edge,
+        {
+          x: logicalPointerDelta(next.clientX - startX, uiScale),
+          y: logicalPointerDelta(next.clientY - startY, uiScale),
+        },
+        {
+          left: 6,
+          top: TOP_BAR + 6,
+          right: logicalViewport.width - 6,
+          bottom: logicalViewport.height - TASK_BAR - 6,
+          minWidth: 390,
+          minHeight: 300,
+        },
       );
       setDeskWindows((current) =>
         current.map((value) =>
-          value.id === item.id ? { ...value, width, height } : value,
+          value.id === item.id ? { ...value, ...rect } : value,
         ),
       );
     };
@@ -4959,8 +5024,18 @@ export default function FilesView({
     applyKeyboardSelection(scopeId, next);
   }
 
-  function moveSelectionWithKeyboard<T extends HTMLElement>(
-    event: ReactKeyboardEvent<T>,
+  function moveSelectionWithKeyboard(
+    event: Pick<
+      KeyboardEvent,
+      | "key"
+      | "altKey"
+      | "ctrlKey"
+      | "metaKey"
+      | "shiftKey"
+      | "target"
+      | "preventDefault"
+      | "stopPropagation"
+    >,
     scopeId: string,
     entries: Entry[],
     focusLayoutKey?: string,
@@ -5007,6 +5082,19 @@ export default function FilesView({
     entries: Entry[],
     entry: Entry,
   ) {
+    const item = scopeWindow(scopeId);
+    if (
+      item?.sidePreviewLayoutKey &&
+      !entry.isFolder &&
+      isDesktopArrowKey(event.key) &&
+      !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    ) {
+      // 미리보기가 열려 있으면 아이콘에 초점이 있어도 같은 순서로 넘긴다(#45).
+      event.preventDefault();
+      event.stopPropagation();
+      moveFolderSidePreview(item, entry, event.key);
+      return true;
+    }
     return moveSelectionWithKeyboard(
       event,
       scopeId,
@@ -7942,7 +8030,7 @@ export default function FilesView({
                   event.stopPropagation();
                   if (suppressedClickRef.current.has(key)) return;
                   if (window.matchMedia("(pointer: coarse)").matches) {
-                    activateEntry(entry, scopeId);
+                    activateEntry(entry, scopeId, event.currentTarget);
                   } else {
                     selectIconFromClick(
                       scopeId,
@@ -7962,7 +8050,7 @@ export default function FilesView({
                 onDoubleClick={(event) => {
                   event.stopPropagation();
                   if (!suppressedClickRef.current.has(key)) {
-                    activateEntry(entry, scopeId);
+                    activateEntry(entry, scopeId, event.currentTarget);
                   }
                 }}
                 onKeyDown={(event) => {
@@ -8143,6 +8231,60 @@ export default function FilesView({
     chatWindow && !chatWindow.minimized ? chatWindow.z : 0,
   );
 
+  // 창 제목줄·빈 곳·버튼을 눌러 초점이 미리보기나 아이콘을 떠나도 방향키가 계속 먹게,
+  // 아무도 쓰지 않은 방향키는 맨 앞 창이 받는다(#45).
+  const handleUnclaimedArrow = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      !isDesktopArrowKey(event.key) ||
+      event.altKey ||
+      shouldIgnoreDesktopSelectionKeydown(event.target) ||
+      contextMenu ||
+      document.querySelector('[aria-modal="true"]')
+    ) {
+      return;
+    }
+    const target = event.target as HTMLElement;
+    const inside = (area: Element | null | undefined) =>
+      target === document.body || Boolean(area?.contains(target));
+    if (
+      previewWindow &&
+      !previewWindow.minimized &&
+      previewWindow.z === topManagedWindowZ
+    ) {
+      // 영상의 재생 막대를 만지는 중이면 방향키는 되감기·빨리감기다.
+      if (!inside(previewRef.current) || target.closest("video, audio")) return;
+      if (previewWindow.kind !== "image" && previewWindow.kind !== "video") return;
+      event.preventDefault();
+      movePreviewWindowEntry(event.key);
+      return;
+    }
+    const item = deskWindows.find(
+      (value) => !value.minimized && value.z === topManagedWindowZ,
+    );
+    if (
+      !item ||
+      !inside(document.querySelector(`[data-folder-window="${item.id}"]`))
+    ) {
+      return;
+    }
+    const entries = windowVisibleEntries(item);
+    const previewed = entries.find(
+      (entry) => entry.layoutKey === item.sidePreviewLayoutKey,
+    );
+    if (previewed && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      moveFolderSidePreview(item, previewed, event.key);
+    } else {
+      moveSelectionWithKeyboard(event, item.id, entries);
+    }
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => handleUnclaimedArrow(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
   // 좁은 화면에서는 자유 배치 캔버스 대신 세로 목록을 쓴다. 데스크탑은 1280x720
   // 논리 좌표를 화면에 맞춰 축소하는데, 세로 모바일에서는 그 배율이 0.3까지
   // 떨어져 글자를 읽을 수 없다. 훅 순서를 지키려고 모든 훅 뒤에서 갈라진다.
@@ -8176,81 +8318,15 @@ export default function FilesView({
       >
       <div
         className={styles.wallpaper}
-        style={{
-          backgroundImage: `url(${
-            WALLPAPERS.find((w) => w.id === wallpaperId)?.src ??
-            WALLPAPERS[0].src
-          })`,
-        }}
+        style={{ backgroundImage: `url(${wallpaper.src})` }}
         aria-hidden="true"
       >
-        {wallpaperId === "tide" && (
-          <svg
-            className={styles.tideObjects}
-            viewBox="0 0 1536 1024"
-            preserveAspectRatio="xMidYMid slice"
-            data-testid="tide-objects"
-          >
-            <defs>
-              <clipPath id="tide-sky-clip" clipPathUnits="userSpaceOnUse">
-                <rect width="1000" height="510" />
-              </clipPath>
-              <clipPath id="tide-ocean-clip" clipPathUnits="userSpaceOnUse">
-                <path d="M0 550H810V700L785 780L745 860L680 925H320L260 880L210 820L140 760L0 730Z" />
-              </clipPath>
-              <clipPath id="tide-wave-far-clip" clipPathUnits="userSpaceOnUse">
-                <rect y="550" width="820" height="110" />
-              </clipPath>
-              <clipPath id="tide-wave-mid-clip" clipPathUnits="userSpaceOnUse">
-                <rect y="640" width="800" height="145" />
-              </clipPath>
-              <clipPath id="tide-wave-near-clip" clipPathUnits="userSpaceOnUse">
-                <rect y="760" width="760" height="165" />
-              </clipPath>
-            </defs>
-
-            <image
-              className={styles.tideStars}
-              href="/art/wall-tide-stars.png"
-              width="1536"
-              height="1024"
-              clipPath="url(#tide-sky-clip)"
-              data-testid="tide-stars"
-            />
-
-            <g clipPath="url(#tide-ocean-clip)">
-              <g clipPath="url(#tide-wave-far-clip)">
-                <g className={styles.tideWaveFar} data-testid="tide-wave-far">
-                  <image
-                    className={styles.tideWaveTexture}
-                    href="/art/wall-tide-waves.png"
-                    width="1536"
-                    height="1024"
-                  />
-                </g>
-              </g>
-              <g clipPath="url(#tide-wave-mid-clip)">
-                <g className={styles.tideWaveMid} data-testid="tide-wave-mid">
-                  <image
-                    className={styles.tideWaveTexture}
-                    href="/art/wall-tide-waves.png"
-                    width="1536"
-                    height="1024"
-                  />
-                </g>
-              </g>
-              <g clipPath="url(#tide-wave-near-clip)">
-                <g className={styles.tideWaveNear} data-testid="tide-wave-near">
-                  <image
-                    className={styles.tideWaveTexture}
-                    href="/art/wall-tide-waves.png"
-                    width="1536"
-                    height="1024"
-                  />
-                </g>
-              </g>
-            </g>
-          </svg>
+        {wallpaper.scene && (
+          <AnimatedWallpaper
+            key={wallpaper.id}
+            src={wallpaper.src}
+            scene={wallpaper.scene}
+          />
         )}
       </div>
 
@@ -8436,7 +8512,9 @@ export default function FilesView({
           labelFilter,
         );
         const shownCount = visibleEntries.length;
-        const sidePreviewEntries = folderImagePreviewEntries(visibleEntries);
+        const sidePreviewEntries = item.sidePreviewLayoutKey
+          ? previewFiles(item.id).ordered
+          : [];
         const sidePreviewEntry = item.sidePreviewLayoutKey
           ? sidePreviewEntries.find(
               (entry) => entry.layoutKey === item.sidePreviewLayoutKey,
@@ -8462,6 +8540,7 @@ export default function FilesView({
               height: item.height,
               zIndex: item.z,
             }}
+            data-folder-window={item.id}
             aria-label={t("{name} 창", { name: currentFolder?.name ?? t("폴더") })}
             onPointerDown={() => focusWindow(item.id)}
           >
@@ -8677,19 +8756,17 @@ export default function FilesView({
                       event.stopPropagation();
                       closeFolderSidePreview(item.id, sidePreviewEntry);
                     }
-                    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                    if (
+                      event.key === "Enter" &&
+                      event.target === event.currentTarget
+                    ) {
                       event.preventDefault();
                       event.stopPropagation();
-                      moveFolderSidePreview(
-                        item,
+                      openPreview(
                         sidePreviewEntry,
-                        event.key === "ArrowLeft" ? -1 : 1,
+                        { element: event.currentTarget, scopeId: item.id },
+                        item.id,
                       );
-                    }
-                    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      moveFolderSidePreview(item, sidePreviewEntry, event.key);
                     }
                   }}
                 >
@@ -8700,25 +8777,25 @@ export default function FilesView({
                     </strong>
                     <button
                       type="button"
-                      aria-label={t("이전 이미지")}
+                      aria-label={t("이전 파일")}
                       aria-keyshortcuts="ArrowLeft"
                       disabled={sidePreviewIndex <= 0}
                       onClick={() =>
-                        moveFolderSidePreview(item, sidePreviewEntry, -1)
+                        moveFolderSidePreview(item, sidePreviewEntry, "ArrowLeft")
                       }
                     >
                       ←
                     </button>
                     <button
                       type="button"
-                      aria-label={t("다음 이미지")}
+                      aria-label={t("다음 파일")}
                       aria-keyshortcuts="ArrowRight"
                       disabled={
                         sidePreviewIndex < 0 ||
                         sidePreviewIndex >= sidePreviewEntries.length - 1
                       }
                       onClick={() =>
-                        moveFolderSidePreview(item, sidePreviewEntry, 1)
+                        moveFolderSidePreview(item, sidePreviewEntry, "ArrowRight")
                       }
                     >
                       →
@@ -8735,16 +8812,22 @@ export default function FilesView({
                   </header>
                   <div className={styles.folderSidePreviewBody}>
                     {/* 원본 크기와 무관하게 폴더 미리보기 영역에 맞춘다. */}
-                    <SidePreviewImage
-                      key={`${sidePreviewEntry.id}:${sidePreviewEntry.modifiedAt}`}
-                      entry={sidePreviewEntry}
-                      originalSrc={previewUrl(sidePreviewEntry)}
-                      nearby={nearbyFolderImages(
-                        sidePreviewEntries,
-                        sidePreviewIndex,
-                        SIDE_PREVIEW_NEARBY,
-                      )}
-                    />
+                    {previewKindOf(sidePreviewEntry) === "image" ? (
+                      <SidePreviewImage
+                        key={`${sidePreviewEntry.id}:${sidePreviewEntry.modifiedAt}`}
+                        entry={sidePreviewEntry}
+                        originalSrc={previewUrl(sidePreviewEntry)}
+                        nearby={folderImagePreviewEntries(
+                          nearbyFolderImages(
+                            sidePreviewEntries,
+                            sidePreviewIndex,
+                            SIDE_PREVIEW_NEARBY,
+                          ),
+                        )}
+                      />
+                    ) : (
+                      <EntryThumbnail entry={sidePreviewEntry} size={160} />
+                    )}
                   </div>
                   <footer className={styles.folderSidePreviewStatus}>
                     <span>
@@ -8776,12 +8859,16 @@ export default function FilesView({
                 </span>
               ) : null}
             </footer>
-            <button
-              type="button"
-              className={styles.resizeHandle}
-              aria-label={t("창 크기 변경")}
-              onPointerDown={(event) => resizeWindow(event, item)}
-            />
+            {!item.maximized &&
+              RESIZE_EDGES.map((edge) => (
+                <div
+                  key={edge}
+                  className={styles.resizeEdge}
+                  data-edge={edge}
+                  aria-hidden="true"
+                  onPointerDown={(event) => resizeWindow(event, item, edge)}
+                />
+              ))}
           </section>
         );
       })}
@@ -9272,13 +9359,15 @@ export default function FilesView({
             }`}
           >
             {previewWindow.kind === "image" && (
-              // 미리보기 원본 크기를 알 수 없어 img를 그대로 쓴다 (next/image 부적합).
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={previewUrl(previewWindow.entry)}
-                alt={previewWindow.entry.name}
-                className={styles.previewImage}
-              />
+              <div className={styles.previewImage}>
+                <SidePreviewImage
+                  key={`${previewWindow.entry.id}:${previewWindow.entry.modifiedAt}`}
+                  entry={previewWindow.entry}
+                  originalSrc={previewUrl(previewWindow.entry)}
+                  nearby={[]}
+                  thenOriginal
+                />
+              </div>
             )}
             {previewWindow.kind === "video" && (
               <video
