@@ -154,6 +154,87 @@
   background: #ffd27d;
 }
 
+.row:focus-visible {
+  outline: 2px solid #2d5c5b;
+  outline-offset: -2px;
+}
+
+/* 전체 화면 사진 보기(#44) */
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: #131a30;
+  outline: 0;
+}
+
+.viewerBar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  color: #fff8e7;
+  background: #2f4670;
+  border: 0 solid #10172b;
+  border-bottom-width: 2px;
+  font-size: 13px;
+}
+
+footer.viewerBar {
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+  border-width: 2px 0 0;
+}
+
+.viewerBar strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewerBar a {
+  padding: 12px 6px;
+  color: #ffd27d;
+}
+
+.viewerBar button {
+  min-width: 52px;
+  min-height: 44px;
+  flex: none;
+  color: #10172b;
+  background: #ffd27d;
+  border: 2px solid #10172b;
+  border-radius: 0;
+  box-shadow: inset 2px 2px 0 #fff8e7, inset -2px -2px 0 #9c8c78;
+  font: inherit;
+}
+
+.viewerBar button:disabled {
+  opacity: 0.42;
+}
+
+.viewerBody {
+  display: grid;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewerBody img {
+  display: block;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.viewerBody img[data-loading="true"] {
+  opacity: 0;
+}
+
 .rowIcon {
   display: flex;
   flex: 0 0 auto;

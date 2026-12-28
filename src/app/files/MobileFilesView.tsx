@@ -1,7 +1,13 @@
 "use client";
 
 import { shareUrl, apiPath } from "@/lib/client/api-path";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { translate, type Locale } from "@/lib/i18n";
 import { guestDisplayName } from "@/lib/nickname";
@@ -32,8 +38,10 @@ import {
 import { createSerialQueue } from "@/lib/serial-queue";
 import { NOTICE_DURATION_MS } from "@/lib/client/use-auto-dismiss-notice";
 import { FOLDER_COLOR_IDS } from "@/lib/folder-color-ids";
+import { previewKindOf } from "@/lib/preview";
 import LogoutButton from "../LogoutButton";
 import EntryThumbnail from "./EntryThumbnail";
+import MobileImageViewer from "./MobileImageViewer";
 import styles from "./mobile.module.css";
 
 // 데스크탑과 같은 업로드 세션. drive 모드는 direct(브라우저 → 드라이브 직행),
@@ -152,6 +160,12 @@ export default function MobileFilesView({
     size: number | null;
     modifiedAt: string | null;
   } | null>(null);
+  // 사진은 전체 화면으로 넘겨 본다(#44). 연 순간의 목록을 들고 있어 폴링에 흔들리지 않는다.
+  const [viewer, setViewer] = useState<{
+    images: MobileEntry[];
+    startId: string;
+  } | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
   // 모바일 채팅(#15 A-6). 열려 있는 동안만 4초 폴링 — 닫으면 왕복 0.
@@ -250,18 +264,52 @@ export default function MobileFilesView({
     return () => clearTimeout(timer);
   }, [notice]);
 
-  function openEntry(entry: MobileEntry) {
+  function openEntry(entry: MobileEntry, siblings: MobileEntry[]) {
     if (entry.isFolder) {
       setTrail((current) => [...current, { id: entry.id, name: entry.name }]);
       return;
     }
-    // 모바일에서는 창을 띄우는 대신 브라우저에 맡긴다 — 이미지·PDF는 바로
-    // 열리고 나머지는 내려받는다.
+    if (previewKindOf(entry) === "image") {
+      window.history.pushState(null, "");
+      setViewer({
+        images: siblings.filter((item) => previewKindOf(item) === "image"),
+        startId: entry.id,
+      });
+      return;
+    }
+    // 나머지는 창을 띄우는 대신 브라우저에 맡긴다 — PDF는 바로 열리고 그 밖은 내려받는다.
     window.open(
       apiPath(`/api/drive/download?id=${encodeURIComponent(entry.id)}&disposition=inline`),
       "_blank",
       "noopener,noreferrer",
     );
+  }
+
+  function closeViewer(lastId: string) {
+    setViewer(null);
+    const row = rowButtons().find((button) => button.dataset.rowId === lastId);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }
+
+  function rowButtons() {
+    return Array.from(
+      listRef.current?.querySelectorAll<HTMLButtonElement>(
+        "button[data-row-id]",
+      ) ?? [],
+    );
+  }
+
+  // 목록에서 위아래 키로 줄을 옮긴다. 여는 것은 버튼의 Enter가 한다.
+  function moveRowFocus(event: ReactKeyboardEvent<HTMLUListElement>) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const rows = rowButtons();
+    const current = rows.findIndex((row) =>
+      row.parentElement?.contains(document.activeElement),
+    );
+    if (current < 0) return;
+    event.preventDefault();
+    rows[current + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
   }
 
   function goUp() {
@@ -1014,7 +1062,7 @@ export default function MobileFilesView({
         </section>
       )}
 
-      <ul className={styles.list}>
+      <ul className={styles.list} ref={listRef} onKeyDown={moveRowFocus}>
         {searchState ? (
           searchState.status === "loading" ? (
             <li className={styles.empty} role="status">
@@ -1036,6 +1084,7 @@ export default function MobileFilesView({
                   <button
                     type="button"
                     className={styles.row}
+                    data-row-id={hit.entry.id}
                     {...longPressProps(
                       hit.entry,
                       // 검색 히트의 실제 위치 기준: 마지막 칸이 부모,
@@ -1052,7 +1101,10 @@ export default function MobileFilesView({
                           { id: hit.entry.id, name: hit.entry.name },
                         ]);
                       } else {
-                        openEntry(hit.entry);
+                        openEntry(
+                          hit.entry,
+                          searchState.results.map((item) => item.entry),
+                        );
                       }
                     }}
                   >
@@ -1089,10 +1141,11 @@ export default function MobileFilesView({
               <button
                 type="button"
                 className={styles.row}
+                data-row-id={entry.id}
                 {...longPressProps(entry, listMoveUpTo)}
                 onClick={() => {
                   if (consumeLongPress()) return;
-                  openEntry(entry);
+                  openEntry(entry, entries);
                 }}
               >
                 <span className={styles.rowIcon} aria-hidden="true">
@@ -1116,6 +1169,15 @@ export default function MobileFilesView({
           ))
         )}
       </ul>
+
+      {viewer && (
+        <MobileImageViewer
+          images={viewer.images}
+          startId={viewer.startId}
+          t={t}
+          onClose={closeViewer}
+        />
+      )}
 
       {chatOpen && (
         <div

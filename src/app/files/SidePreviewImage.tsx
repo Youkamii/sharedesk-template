@@ -7,7 +7,7 @@ type PreviewImage = {
   id: string;
   name: string;
   mimeType: string | null;
-  modifiedAt: string | null;
+  modifiedAt?: string | null;
 };
 
 // 움직이는 WebP는 줄인 그림에서 멈출 수 있어 원본을 쓴다.
@@ -21,7 +21,7 @@ function prefetch(urls: string) {
   for (const url of urls.split("\n")) if (url) new Image().src = url;
 }
 
-// 폴더 오른쪽 이미지 미리보기(#43). 아이콘이 이미 받아 둔 작은 그림을 먼저 키워
+// 폴더 오른쪽 이미지 미리보기(#43)와 폰의 사진 보기(#44). 아이콘이 이미 받아 둔 작은 그림을 먼저 키워
 // 보여 주고, 칸에 맞는 크기의 그림이 오면 바꾼다. 원본은 썸네일이 없을 때만 받는다.
 export default function SidePreviewImage({
   entry,

@@ -363,3 +363,16 @@ test("모바일 직행 업로드는 공용 이어받기와 기록 저장소를 �
   assert.match(source, /이어받을 업로드/);
   assert.doesNotMatch(source, /uploadWithProgress\(\s*session\.url/);
 });
+
+test("폰에서 사진은 전체 화면으로 열고 방향키로 넘긴다 (#44)", async () => {
+  const [mobile, viewer] = await Promise.all([
+    readFile(new URL("../src/app/files/MobileFilesView.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/files/MobileImageViewer.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(mobile, /previewKindOf\(entry\) === "image"[\s\S]*?history\.pushState[\s\S]*?setViewer\(/);
+  assert.match(mobile, /onKeyDown=\{moveRowFocus\}/);
+  assert.match(viewer, /"ArrowLeft" \|\| event\.key === "ArrowUp"\) move\(-1\)/);
+  assert.match(viewer, /"ArrowRight" \|\| event\.key === "ArrowDown"\) move\(1\)/);
+  assert.match(viewer, /addEventListener\("popstate"/);
+  assert.match(viewer, /<SidePreviewImage/);
+});
