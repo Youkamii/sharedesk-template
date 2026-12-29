@@ -581,7 +581,10 @@ async function driveFetch(
   const tTok = Date.now();
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
-  const res = await fetch(url, { ...init, headers });
+  // Next는 화면 하나를 그리는 동안 같은 GET을 한 번만 보내고 그 답을 다시 쓴다. 그러면 새 버전에
+  // 옛 본문이 붙어 명단(접근 권한)이 옛것으로 굳을 수 있다. signal을 넘기면 언제나 새로 묻는다.
+  const { signal } = new AbortController();
+  const res = await fetch(url, { signal, ...init, headers });
   if (process.env.SHAREDESK_TRACE) {
     const path = url.replace("https://www.googleapis.com", "").slice(0, 70);
     console.log(
@@ -1443,7 +1446,11 @@ export class DriveAdapter implements StorageAdapter {
         "id,title,mimeType,fileSize,modifiedDate,etag,parents(id),explicitlyTrashed,trashedDate",
       )
     ).filter(
-      (file) => file.explicitlyTrashed !== false && !file.title.startsWith("."),
+      (file) =>
+        file.explicitlyTrashed !== false &&
+        !file.title.startsWith(".") &&
+        // 데스크의 루트 자신은 항목이 아니다. 남겨 두면 옆에 버려진 다른 데스크까지 통과한다.
+        file.id !== rootFolderId(),
     );
     const placeOf = (file: (typeof files)[number]) =>
       file.parents?.[0]?.id ?? "";

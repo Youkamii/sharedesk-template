@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createApiJson } from "../src/lib/client/api-json";
-import { errorMessage, isPassingFailure } from "../src/lib/client/errors";
+import { BrokenResponseError, errorMessage, isPassingFailure } from "../src/lib/client/errors";
+import { uploadResponseBody } from "../src/lib/client/upload-entry";
 import {
   classifyMoveFailure,
   confirmedMoveEntries,
@@ -1854,7 +1855,12 @@ test("여러 개를 고르면 지우기와 상위 폴더로 옮기기가 고른 
   // 라벨 필터에 걸러져 안 보이는 것은 지우거나 옮기지 않는다.
   assert.match(source, /return shownEntries\(scopeId\)\.filter\(\(entry\) => keys\.has\(entry\.layoutKey\)\);/);
   // 오래 걸린 일이 끝났을 때 창이 다른 폴더로 가 있으면 떠난 폴더를 읽지 않는다.
-  assert.match(source, /async function refreshScope\([\s\S]{0,160}?windowsRef\.current\s*\.find/);
+  assert.match(source, /function liveFolderId\([\s\S]{0,160}?windowsRef\.current\.find/);
+  assert.match(source, /async function refreshScope\([\s\S]{0,160}?liveFolderId\(scopeId\)/);
+  // 끌 때도 고른 것 가운데 보이는 것만 딸려 간다.
+  assert.match(source, /event\.pointerType === "touch" \? \[entry\] : selectedBatch\(scopeId, entry\)/);
+  // 지운 뒤 초점이 간 아이콘에서 바로 다음 Delete·F2가 먹는다.
+  assert.match(source, /function focusAfterDelete\([^{]*\{[^}]*?keyboardSelectionRef\.current = null;/);
   // 창을 열거나 고르면 초점이 그 창으로 들어가, 전체 선택이 뒤의 바탕화면에 먹지 않는다.
   assert.equal(source.match(/enterWindow\((?:id|item\.id|existing\.id)\);/g)?.length, 4);
   assert.match(source, /kind: "delete",\s*scopeId: contextMenu\.scopeId,\s*entries: contextMenuBatch,/);
@@ -1912,13 +1918,13 @@ test("잠깐 끊긴 것과 진짜 실패를 구분하고 영어 문구를 그대
     "Failed to fetch",
     "NetworkError when attempting to fetch resource.",
     "Load failed",
-    "network error",
   ]) {
     assert.equal(isPassingFailure(new TypeError(text)), true);
     assert.equal(errorMessage(new TypeError(text), "x"), "네트워크 연결이 끊겼습니다");
   }
-  // 본문이 잘려 끝난 응답
-  assert.equal(isPassingFailure(new SyntaxError("Unexpected end of JSON input")), true);
+  // 성공이라더니 본문이 끊긴 응답
+  assert.equal(isPassingFailure(new BrokenResponseError()), true);
+  assert.equal(errorMessage(new BrokenResponseError(), "x"), "네트워크 연결이 끊겼습니다");
   assert.equal(isPassingFailure(status(502)), true);
   // 폴더가 사라졌거나 권한이 없는 것은 보던 목록을 남겨 두면 안 된다.
   assert.equal(isPassingFailure(status(404)), false);
@@ -1939,6 +1945,9 @@ test("성공 응답의 본문이 끊기면 빈 목록이 아니라 실패로 알
   await assert.rejects(read("/list"), (error: unknown) => isPassingFailure(error));
   await assert.rejects(read("/list"), /요청에 실패했습니다/);
   assert.deepEqual(await read("/list"), { entries: [] });
+  // 호스팅이 대신 답한 오류 화면은 연결 끊김이 아니다 — 상태 코드로 판단하게 비워 둔다.
+  assert.equal(uploadResponseBody("<html>413</html>"), null);
+  assert.deepEqual(uploadResponseBody('{"error":"한도 초과"}'), { error: "한도 초과" });
 });
 
 test("본 폴더는 다시 열 때 바로 보이고, 가려진 탭은 조회하지 않는다 (#50)", async () => {

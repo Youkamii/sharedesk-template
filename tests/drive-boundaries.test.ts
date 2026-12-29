@@ -169,6 +169,21 @@ test("Drive 파일 API는 현재 데스크 밖 스페이스와 내부 영역을 
     for (const id of [...files.keys()]) if (id.startsWith("bulk")) files.delete(id);
   });
 
+  await t.test("데스크의 루트까지 버려져도 휴지통에 옆 스페이스가 보이지 않는다", async () => {
+    const own = files.get("space-a")!;
+    const neighbor = files.get("space-b")!;
+    own.trashed = true;
+    neighbor.trashed = true;
+    // 자기 루트가 목록 뒤에 오면 둘을 버린 자리(.spaces)의 대표가 된다.
+    files.delete(own.id);
+    files.set(own.id, own);
+    await runWithSpace({ slug: "alpha", folderId: own.id }, async () => {
+      assert.deepEqual((await adapter.listTrash()).map((entry) => entry.id), ["space-a-trash"]);
+    });
+    own.trashed = false;
+    neighbor.trashed = false;
+  });
+
   await t.test("정상 파일과 자기 스페이스는 유지하고 기본·다른 스페이스는 격리한다", async () => {
     await runWithSpace(null, async () => {
       assert.deepEqual((await adapter.list(ROOT_ID)).map((entry) => entry.id), ["base-folder", "base-file"]);

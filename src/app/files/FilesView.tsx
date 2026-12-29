@@ -98,7 +98,7 @@ import {
   matchPendingUpload,
   type PendingUpload,
 } from "@/lib/client/pending-uploads";
-import { markTrashHandled, stillInTrash } from "@/lib/client/trash-list";
+import { uploadResponseBody } from "@/lib/client/upload-entry";
 import {
   createUploadQueue,
   proxyUploadPath,
@@ -136,7 +136,7 @@ import {
   type NewBadgeState,
   type NewBadgeStore,
 } from "@/lib/client/new-badges";
-import { createApiJson } from "@/lib/client/api-json";
+import { createApiJson, readBody } from "@/lib/client/api-json";
 import {
   errorMessage,
   isAbortError,
@@ -1329,7 +1329,7 @@ export default function FilesView({
         router.replace("/");
         throw new Error(t("세션이 만료되었습니다"));
       }
-      const listBody = await listResponse.json().catch(() => null);
+      const listBody = await readBody(listResponse, signal);
       if (!listResponse.ok) {
         throw Object.assign(
           new Error(listBody?.error ?? t("폴더를 불러오지 못했습니다")),
@@ -2753,6 +2753,8 @@ export default function FilesView({
   }
 
   function focusAfterDelete(scopeId: string, nextEntryId: string | undefined) {
+    // 이제 초점이 가는 아이콘이 다음 키의 대상이다(handleEntryShortcut).
+    keyboardSelectionRef.current = null;
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
         const next = nextEntryId && findEntryButton(scopeId, nextEntryId);
@@ -2761,13 +2763,18 @@ export default function FilesView({
     });
   }
 
-  // 오래 걸린 일 끝에 부르면 그사이 창이 다른 폴더로 갔을 수 있다. 지금 보고 있는 폴더를
-  // 읽는다 — 떠난 폴더를 읽으면 새 폴더를 읽던 요청이 끊겨 "여는 중"에 멈춘다.
+  // 창이 바로 지금 보고 있는 폴더(닫혔으면 null). 오래 걸린 일이 끝났을 때는 scopeFolderId가
+  // 시작할 때의 폴더를 가리킨다.
+  function liveFolderId(scopeId: string): string | null {
+    if (scopeId === ROOT_SCOPE) return ROOT_ID;
+    const item = windowsRef.current.find((value) => value.id === scopeId);
+    return item?.path.at(-1)?.id ?? null;
+  }
+
+  // 떠난 폴더를 읽으면 새 폴더를 읽던 요청이 끊겨 "여는 중"에 멈춘다. 지금 보는 폴더를 읽는다.
   async function refreshScope(scopeId: string, quiet = false) {
     if (scopeId === ROOT_SCOPE) return loadRoot(quiet);
-    const folderId = windowsRef.current
-      .find((item) => item.id === scopeId)
-      ?.path.at(-1)?.id;
+    const folderId = liveFolderId(scopeId);
     return folderId ? loadDeskWindow(scopeId, folderId, quiet) : false;
   }
 
@@ -5792,7 +5799,7 @@ export default function FilesView({
         current
           ? {
               ...current,
-              entries: stillInTrash(body.entries),
+              entries: body.entries,
               loading: false,
               error: null,
             }
@@ -5902,15 +5909,11 @@ export default function FilesView({
   ) {
     if (!allowEdit) return;
     const busyId = target?.id ?? "__empty__";
-    const targets = target ? [target] : (trashWindow?.entries ?? []);
     setTrashWindow((current) =>
       current ? { ...current, busyId, confirmId: null } : current,
     );
     try {
-      const result = await apiJson<{
-        warning?: string | null;
-        fileIds?: string[];
-      }>(
+      const result = await apiJson<{ warning?: string | null }>(
         apiPath("/api/drive/trash"),
         {
           method: "POST",
@@ -5921,16 +5924,26 @@ export default function FilesView({
             version: target?.version,
             targets: target
               ? undefined
-              : targets.map(({ id, version }) => ({ id, version })),
+              : (trashWindow?.entries ?? []).map(({ id, version }) => ({
+                  id,
+                  version,
+                })),
           }),
         },
       );
-      // 비우기는 일부만 될 수 있어, 서버가 지웠다고 한 것만 뺀다.
-      markTrashHandled(
-        target
-          ? targets
-          : targets.filter((entry) => result.fileIds?.includes(entry.id)),
-      );
+      // 다시 읽기를 기다리지 않고 바로 뺀다.
+      if (target) {
+        setTrashWindow((current) =>
+          current
+            ? {
+                ...current,
+                entries: current.entries.filter(
+                  (entry) => entry.id !== target.id,
+                ),
+              }
+            : current,
+        );
+      }
       setNotice(
         result.warning ??
           (action === "restore"
@@ -5944,14 +5957,7 @@ export default function FilesView({
       setNotice(errorMessage(error, t("휴지통 작업에 실패했습니다")));
     } finally {
       setTrashWindow((current) =>
-        current
-          ? {
-              ...current,
-              entries: stillInTrash(current.entries),
-              busyId: null,
-              loading: true,
-            }
-          : current,
+        current ? { ...current, busyId: null, loading: true } : current,
       );
       await loadTrash();
     }
@@ -6062,16 +6068,9 @@ export default function FilesView({
     const canvas = scopeCanvas(scopeId);
     if (!canvas) return;
     const data = scopeData(scopeId);
-    const selectedLayoutKeys =
-      event.pointerType !== "touch" &&
-      selected?.scopeId === scopeId &&
-      selected.layoutKeys.includes(entry.layoutKey)
-        ? new Set(selected.layoutKeys)
-        : new Set([entry.layoutKey]);
+    // 손가락으로는 언제나 하나만 끈다.
     const dragEntries =
-      data?.entries.filter((candidate) =>
-        selectedLayoutKeys.has(candidate.layoutKey),
-      ) ?? [entry];
+      event.pointerType === "touch" ? [entry] : selectedBatch(scopeId, entry);
     const dragNodes = dragEntries.map((candidate) => {
       const candidateIndex =
         data?.entries.findIndex(
@@ -6125,7 +6124,7 @@ export default function FilesView({
       const dy = next.clientY - startY;
       if (!moved && Math.hypot(dx, dy) < dragThreshold) return;
       moved = true;
-      if (!selectedLayoutKeys.has(entry.layoutKey) || dragEntries.length === 1) {
+      if (dragEntries.length === 1) {
         setSelected({ scopeId, layoutKeys: [entry.layoutKey] });
       }
       setDraggingKeys(transientKeys);
@@ -7149,10 +7148,7 @@ export default function FilesView({
         router.replace("/");
         throw new Error(t("세션이 만료되었습니다"));
       }
-      const body = JSON.parse(response.responseText || "null") as {
-        error?: string;
-        entry?: Entry;
-      } | null;
+      const body = uploadResponseBody(response.responseText);
       if (response.status < 200 || response.status >= 300) {
         throw new Error(body?.error ?? t("업로드에 실패했습니다"));
       }
@@ -7425,20 +7421,23 @@ export default function FilesView({
       setNotice(errorMessage(error, t("새 메모장을 만들지 못했습니다")));
       return;
     }
+    // 올리거나 목록을 읽는 사이 같은 창에서 다른 폴더로 갔으면, 그 폴더를 읽는 요청을 끊지 않고
+    // 만들었다고만 알린다.
+    const leftFolder = () => {
+      if (liveFolderId(scopeId) === folderId) return false;
+      setNotice(t("‘{name}’ 메모장을 만들었습니다", { name }));
+      return true;
+    };
+    if (leftFolder()) return;
     const request = beginScopedRequest(listRequestsRef.current, scopeId);
     const mutationVersion = folderMutationVersionsRef.current.get(folderId) ?? 0;
     try {
       const fresh = await fetchFolder(folderId, request.controller.signal);
-      const currentWindow =
-        scopeId === ROOT_SCOPE
-          ? null
-          : windowsRef.current.find((item) => item.id === scopeId);
-      const currentFolderId =
-        scopeId === ROOT_SCOPE
-          ? ROOT_ID
-          : currentWindow?.path.at(-1)?.id ?? null;
+      const currentFolderId = liveFolderId(scopeId);
       const currentData =
-        scopeId === ROOT_SCOPE ? rootDataRef.current : currentWindow?.data;
+        scopeId === ROOT_SCOPE
+          ? rootDataRef.current
+          : windowsRef.current.find((item) => item.id === scopeId)?.data;
       const staleResult =
         listRequestsRef.current.get(scopeId) !== request ||
         (pendingFolderMutationsRef.current.get(folderId) ?? 0) > 0 ||
@@ -7488,6 +7487,7 @@ export default function FilesView({
       openPreview(entry);
       setNotice(t("‘{name}’ 메모장을 만들었습니다", { name }));
     } catch {
+      if (leftFolder()) return;
       setNotice(
         t("‘{name}’ 메모장은 만들었지만 목록을 새로고치지 못했습니다 — 새로고침해 주세요", {
           name,
@@ -7589,7 +7589,7 @@ export default function FilesView({
 
   // 확인하면 기다리지 않고 바로 치우고, 결과는 알림으로 알린다(#51). 실패하면 제자리에 돌아온다.
   function trashFromDialog(scopeId: string, entries: Entry[]) {
-    const visible = scopeData(scopeId)?.entries ?? [];
+    const visible = shownEntries(scopeId);
     const ids = new Set(entries.map((entry) => entry.id));
     const first = visible.findIndex((entry) => ids.has(entry.id));
     // 지운 자리의 다음 항목, 없으면 앞 항목에서 키보드로 이어 간다.
@@ -8370,12 +8370,7 @@ export default function FilesView({
         if (item.minimized) return null;
         const currentFolder = item.path.at(-1);
         const active = item.z === topManagedWindowZ;
-        const selectedEntries =
-          selected?.scopeId === item.id
-            ? item.data.entries.filter((entry) =>
-                selected.layoutKeys.includes(entry.layoutKey),
-              )
-            : [];
+        const chosen = selectedEntries(item.id);
         const addressState = addressStates[item.id] ?? {
           value: folderAddress(item.path),
           busy: false,
@@ -8740,12 +8735,12 @@ export default function FilesView({
               <span>
                 {t("{count}개 항목", { count: shownCount })}
               </span>
-              {selectedEntries.length > 0 ? (
+              {chosen.length > 0 ? (
                 <span className={styles.selectedMeta}>
-                  {selectedEntries.length === 1
-                    ? `${selectedEntries[0].name} · ${t(formatSize(selectedEntries[0].size))} · ${t(formatDate(selectedEntries[0].modifiedAt, dateLocale))}`
+                  {chosen.length === 1
+                    ? `${chosen[0].name} · ${t(formatSize(chosen[0].size))} · ${t(formatDate(chosen[0].modifiedAt, dateLocale))}`
                     : t("{count}개 항목 선택", {
-                        count: selectedEntries.length,
+                        count: chosen.length,
                       })}
                 </span>
               ) : null}

@@ -25,6 +25,18 @@ export interface UploadEntryDeps {
   heartbeat?: typeof startUploadReservationHeartbeat;
 }
 
+// 업로드 응답 본문. 호스팅이나 프록시가 대신 답한 오류 화면(HTML)이면 읽지 않고, 부른 쪽이 상태
+// 코드로 판단하게 한다.
+export function uploadResponseBody(
+  text: string,
+): { error?: string; entry?: Entry } | null {
+  try {
+    return JSON.parse(text || "null");
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadEntry(
   file: File,
   folderId: string,
@@ -90,10 +102,7 @@ export async function uploadEntry(
     deps.onSessionExpired();
     throw new Error(deps.messages.sessionExpired);
   }
-  const body = JSON.parse(response.responseText || "null") as {
-    error?: string;
-    entry?: Entry;
-  } | null;
+  const body = uploadResponseBody(response.responseText);
   if (response.status < 200 || response.status >= 300) {
     throw new Error(body?.error ?? deps.messages.uploadFailed);
   }

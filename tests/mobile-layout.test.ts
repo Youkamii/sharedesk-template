@@ -406,10 +406,12 @@ test("폰의 기록은 새로고침과 Next의 다시 그리기 뒤에도 어긋
     new URL("../src/lib/client/mobile-screen.ts", import.meta.url),
     "utf8",
   );
-  // 다시 열지 않는 메뉴·사진의 기록은 남기지 않고 되감는다.
-  assert.match(hook, /if \(here\.search \|\| here\.layer\) back\(\);/);
-  // router.refresh()가 지웠을 수 있는 지금 화면을 다시 적은 뒤에 새 화면을 쌓는다.
-  assert.match(hook, /if \(write === "pushState"\) \{\s*window\.history\.replaceState\(\{ \[STATE_KEY\]: shownRef\.current \}, ""\);/);
+  // 다시 열지 않는 검색·메뉴·사진의 기록은 폴더가 나올 때까지 되감는다.
+  assert.match(hook, /if \(rewinding && isCovered\(arrived\)\) \{\s*back\(\);/);
+  // router.refresh()가 지운 값은 다시 적는다.
+  assert.match(hook, /if \(window\.history\.state\?\.\[STATE_KEY\]\) return;\s*window\.history\.replaceState/);
+  // 데스크 배치로 바뀐 뒤에 끝난 일은 기록을 건드리지 않는다.
+  assert.match(hook, /aliveRef\.current && shownRef\.current\.id === id/);
 });
 
 test("사진은 옆으로 밀면 넘어가고 아래로 밀면 닫히며, 스치면 그대로다 (#49)", () => {
@@ -440,5 +442,7 @@ test("폰은 권한이 없는 메뉴를 숨기고, 저절로 새로 읽고, 여�
   // 요청이 끝나기 전에 사용자가 먼저 닫았으면 한 번 더 뒤로 가지 않는다.
   assert.match(mobile, /const close = closerForNow\(\);[\s\S]{0,120}?await work\(close\)/);
   assert.match(mobile, /\{allowEdit &&\s*trail\.length === 0/);
+  // 길게 눌러 연 메뉴는 손을 떼도 닫히거나 눌리지 않는다.
+  assert.match(mobile, /onPointerDownCapture=\{\(\) => \{\s*suppressClickRef\.current = false;[\s\S]{0,120}?onClickCapture=\{\(event\) => \{\s*if \(!consumeLongPress\(\)\) return;/);
   assert.match(trash, /action === "purge" &&\s*!window\.confirm\(/);
 });

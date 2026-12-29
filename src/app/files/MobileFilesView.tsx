@@ -47,7 +47,7 @@ import {
 import { batchMutationNotice } from "@/lib/client/batch-selection";
 import { type Crumb, useMobileScreen } from "@/lib/client/mobile-screen";
 import { createApiJson } from "@/lib/client/api-json";
-import { isPassingFailure } from "@/lib/client/errors";
+import { errorMessage, isPassingFailure } from "@/lib/client/errors";
 import { rememberFolder } from "@/lib/client/folder-memory";
 import { keepListFresh } from "@/lib/client/list-polling";
 import { runLimited } from "@/lib/client/run-limited";
@@ -540,7 +540,7 @@ export default function MobileFilesView({
     } catch (error) {
       setNotice({
         text:
-          error instanceof Error ? error.message : t("요청에 실패했습니다"),
+          t(errorMessage(error, "요청에 실패했습니다")),
         kind: "error",
       });
     } finally {
@@ -727,7 +727,7 @@ export default function MobileFilesView({
     } catch (error) {
       setNotice({
         text:
-          error instanceof Error ? error.message : t("요청에 실패했습니다"),
+          t(errorMessage(error, "요청에 실패했습니다")),
         kind: "error",
       });
     } finally {
@@ -1483,6 +1483,16 @@ export default function MobileFilesView({
         <div
           className={styles.sheetBackdrop}
           role="presentation"
+          // 길게 눌러 열면 손을 뗄 때 click이 이 위로 온다. 새로 누른 것이 아니면 흘려보낸다 —
+          // 메뉴가 바로 닫히거나 손가락 밑의 항목이 눌리지 않게.
+          onPointerDownCapture={() => {
+            suppressClickRef.current = false;
+          }}
+          onClickCapture={(event) => {
+            if (!consumeLongPress()) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           onClick={back}
         >
           <div

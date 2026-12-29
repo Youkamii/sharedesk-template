@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { errorMessage } from "@/lib/client/errors";
 import { formatSize } from "@/lib/client/mobile-listing";
-import { markTrashHandled, stillInTrash } from "@/lib/client/trash-list";
 import type { TrashEntry } from "@/lib/storage/types";
 import EntryThumbnail from "./EntryThumbnail";
 import styles from "./mobile.module.css";
@@ -31,15 +31,11 @@ export default function MobileTrash({
         cache: "no-store",
       }).then(
         (body) => {
-          setEntries(stillInTrash(body.entries));
+          setEntries(body.entries);
           setError(null);
         },
         (reason: unknown) =>
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : t("요청에 실패했습니다"),
-          ),
+          setError(t(errorMessage(reason, "요청에 실패했습니다"))),
       ),
     [request, t],
   );
@@ -68,8 +64,10 @@ export default function MobileTrash({
           }),
         },
       );
-      markTrashHandled([entry]);
-      setEntries((current) => current && stillInTrash(current));
+      // 다시 읽기를 기다리지 않고 바로 뺀다.
+      setEntries(
+        (current) => current && current.filter((item) => item.id !== entry.id),
+      );
       onNotice(
         result.warning ??
           (action === "restore" ? t("복원했습니다") : t("완전히 삭제했습니다")),
@@ -78,7 +76,7 @@ export default function MobileTrash({
       if (action === "restore") onRestored();
     } catch (reason) {
       onNotice(
-        reason instanceof Error ? reason.message : t("휴지통 작업에 실패했습니다"),
+        t(errorMessage(reason, "휴지통 작업에 실패했습니다")),
         "error",
       );
     }

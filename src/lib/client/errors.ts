@@ -1,12 +1,20 @@
 // 화면 공용 오류 헬퍼 — 데스크 화면(FilesView)과 위젯 화면이 같은 규칙으로 메시지를 뽑는다.
 
-// 요청이 서버에 닿지 못했거나 받다가 끊겼을 때 브라우저가 주는 영어 문구(Chrome·Firefox·Safari).
-const NETWORK_FAILURE = /failed to fetch|network ?error|load failed|body stream/i;
+const CONNECTION_LOST = "네트워크 연결이 끊겼습니다";
+
+// 성공이라더니 본문이 도중에 끊긴 응답(api-json.ts의 readBody).
+export class BrokenResponseError extends Error {
+  constructor() {
+    super(CONNECTION_LOST);
+  }
+}
+
+// 요청이 서버에 닿지도 못했을 때 브라우저가 주는 영어 문구(Chrome·Firefox·Safari).
+const NETWORK_FAILURE = /failed to fetch|networkerror|load failed/i;
 
 function isConnectionError(error: unknown): boolean {
-  // 본문이 잘린 채 끝나면 JSON을 읽지 못한다(SyntaxError).
   return (
-    error instanceof SyntaxError ||
+    error instanceof BrokenResponseError ||
     (error instanceof TypeError && NETWORK_FAILURE.test(error.message))
   );
 }
@@ -18,7 +26,7 @@ export function isPassingFailure(error: unknown): boolean {
 }
 
 export function errorMessage(value: unknown, fallback: string): string {
-  if (isConnectionError(value)) return "네트워크 연결이 끊겼습니다";
+  if (isConnectionError(value)) return CONNECTION_LOST;
   return value instanceof Error ? value.message : fallback;
 }
 
