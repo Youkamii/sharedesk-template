@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { runWithSpace } from "../src/lib/space-store";
 import { DriveAdapter } from "../src/lib/storage/drive";
@@ -18,9 +19,9 @@ interface MockFile {
 
 test("Drive 파일 API는 현재 데스크 밖 스페이스와 내부 영역을 거부한다", async (t) => {
   const env = {
-    GOOGLE_CLIENT_ID: "boundary-test-client",
-    GOOGLE_CLIENT_SECRET: "boundary-test-secret",
-    GOOGLE_REFRESH_TOKEN: "boundary-test-refresh",
+    GOOGLE_CLIENT_ID: randomUUID(),
+    GOOGLE_CLIENT_SECRET: randomUUID(),
+    GOOGLE_REFRESH_TOKEN: randomUUID(),
     DRIVE_ROOT_FOLDER_ID: "base-root",
     DRIVE_STATE_FOLDER_ID: "base-state",
   };
@@ -69,7 +70,7 @@ test("Drive 파일 API는 현재 데스크 밖 스페이스와 내부 영역을 
     const method = init.method ?? "GET";
     requests.push({ method, url });
     if (url.href === "https://oauth2.googleapis.com/token") {
-      return Response.json({ access_token: "boundary-test-access", expires_in: 3600 });
+      return Response.json({ access_token: randomUUID(), expires_in: 3600 });
     }
     assert.equal(url.origin, "https://www.googleapis.com");
     const match = url.pathname.match(/^\/drive\/(v[23])\/files(?:\/([^/]+))?$/);
@@ -174,5 +175,40 @@ test("Drive 파일 API는 현재 데스크 밖 스페이스와 내부 영역을 
       await adapter.remove("space-a-file");
     });
     assert.equal(requests.filter(({ method }) => method === "PATCH").length, 1);
+  });
+
+  await t.test("읽기는 방금 본 조상을 되묻지 않고, 쓰기는 끝까지 다시 확인한다 (#50)", async () => {
+    add("deep-1", "하나", "base-root", true);
+    add("deep-2", "둘", "deep-1", true);
+    add("deep-3", "셋", "deep-2", true);
+    add("deep-file", "깊은.txt", "deep-3");
+    const asked = (id: string) => requests.filter(({ method, url }) =>
+      method === "GET" && url.pathname.endsWith(`/files/${id}`)).length;
+    await runWithSpace(null, async () => {
+      await adapter.list("deep-3");
+      const before = [asked("deep-1"), asked("deep-2"), asked("deep-3")];
+      await adapter.list("deep-3");
+      await adapter.getEntry("deep-file");
+      // 대상 자신(deep-3)은 매번 새로 확인하고 그 위는 기억한 것을 쓴다.
+      assert.deepEqual([asked("deep-1"), asked("deep-2"), asked("deep-3")], [before[0], before[1], before[2] + 1]);
+
+      // 데스크 밖으로 옮겨진 폴더: 쓰기는 기억과 상관없이 곧바로 막힌다.
+      files.get("deep-1")!.parents = ["host-root"];
+      await denied(adapter.remove("deep-file"));
+      await denied(adapter.createFolder("deep-3", "새 폴더"));
+      await denied(adapter.move("base-file", "deep-3", '"version-1"'));
+      // 목록을 청한 폴더 자신이 밖으로 나가면 읽기도 곧바로 막힌다.
+      files.get("deep-3")!.parents = ["host-root"];
+      await denied(adapter.list("deep-3"));
+      files.get("deep-1")!.parents = ["base-root"];
+      files.get("deep-3")!.parents = ["deep-2"];
+
+      // 이 앱에서 지우거나 옮기면 기억을 버린다.
+      await adapter.list("deep-3");
+      await adapter.remove("base-nested");
+      const cleared = asked("deep-1");
+      await adapter.list("deep-3");
+      assert.equal(asked("deep-1"), cleared + 1);
+    });
   });
 });

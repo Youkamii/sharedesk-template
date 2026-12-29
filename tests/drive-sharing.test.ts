@@ -817,6 +817,9 @@ test("Drive 어댑터가 직접 권한과 알림 기본값을 지킨다", async 
         name: "report.txt",
         mimeType: "text/plain",
         size: "10",
+        // 항목과 위치를 한 번에 묻는다(#50) — 실제 Drive처럼 청한 필드를 함께 준다.
+        parents: fileInsideRoot ? ["root-folder"] : [],
+        trashed: false,
       });
     }
     if (url.includes("/drive/v3/files/outside?fields=id,name,parents,trashed")) {

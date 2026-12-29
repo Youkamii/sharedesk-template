@@ -469,10 +469,42 @@ function assertNotInternalArea(meta: AncestryMeta): void {
   }
 }
 
+// 조상 폴더의 이름·부모를 잠깐 기억한다(#50). 폴더를 한 단계씩 들어가거나 사진을 넘길 때마다
+// 같은 조상을 차례로 되묻느라 수백 ms씩 기다리지 않게 한다. 대상 자신은 언제나 새로 확인하고,
+// 쓰기(올리기·옮기기·지우기·공유)는 이 기억을 쓰지 않고 끝까지 다시 확인한다.
+const ANCESTOR_TTL_MS = 30_000;
+const MAX_RECENT_ANCESTORS = 1_000;
+const recentAncestors = new Map<
+  string,
+  { meta: AncestryMeta; expiresAt: number }
+>();
+
+function recentAncestor(id: string): AncestryMeta | null {
+  const hit = recentAncestors.get(id);
+  return hit && hit.expiresAt > Date.now() ? hit.meta : null;
+}
+
+function rememberAncestor({ id, name, parents, trashed }: AncestryMeta): void {
+  if (trashed) return;
+  recentAncestors.delete(id);
+  recentAncestors.set(id, {
+    meta: { id, name, parents, trashed },
+    expiresAt: Date.now() + ANCESTOR_TTL_MS,
+  });
+  // 넣은 순서가 곧 만료 순서라, 넘치면 앞에서부터 버린다.
+  for (const oldest of recentAncestors.keys()) {
+    if (recentAncestors.size <= MAX_RECENT_ANCESTORS) break;
+    recentAncestors.delete(oldest);
+  }
+}
+
 async function assertInsideRoot(
   id: string,
   initialMeta?: AncestryMeta,
-  allowTrashed = false,
+  {
+    allowTrashed = false,
+    reading = false,
+  }: { allowTrashed?: boolean; reading?: boolean } = {},
 ): Promise<void> {
   const root = rootFolderId();
   // 내부 영역 id를 모르는 상태에서는 차단 판정을 할 수 없으므로 먼저 확보한다.
@@ -482,14 +514,17 @@ async function assertInsideRoot(
 
   let current = id;
   for (let hop = 0; hop < MAX_ANCESTOR_HOPS; hop++) {
+    const known = reading && hop > 0 ? recentAncestor(current) : null;
     const meta =
-      hop === 0 && initialMeta?.id === current
+      known ??
+      (hop === 0 && initialMeta?.id === current
         ? initialMeta
         : ((await (
             await driveFetch(
               `${API}/files/${current}?fields=id,name,parents,trashed`,
             )
-          ).json()) as AncestryMeta);
+          ).json()) as AncestryMeta));
+    if (reading && !known) rememberAncestor(meta);
     assertNotInternalArea(meta);
     if (meta.trashed && !allowTrashed) {
       throw new StorageError("NOT_FOUND", "대상이 휴지통에 있습니다");
@@ -1015,12 +1050,13 @@ async function assertNameFree(parent: string, name: string): Promise<void> {
 export class DriveAdapter implements StorageAdapter {
   async getEntry(id: string): Promise<Entry> {
     const real = resolveId(id);
-    await assertInsideRoot(real);
-    const res = await driveFetch(`${API}/files/${real}?fields=${FILE_FIELDS}`);
-    return toEntry(
-      (await res.json()) as DriveFile,
-      id === ROOT_ID ? ROOT_ID : real,
-    );
+    const [res] = await Promise.all([
+      driveFetch(`${API}/files/${real}?fields=${FILE_FIELDS},parents,trashed`),
+      ensureStateDir(),
+    ]);
+    const file = (await res.json()) as DriveFile;
+    await assertInsideRoot(real, file, { reading: true });
+    return toEntry(file, id === ROOT_ID ? ROOT_ID : real);
   }
 
   async isRoot(id: string): Promise<boolean> {
@@ -1029,7 +1065,29 @@ export class DriveAdapter implements StorageAdapter {
 
   async list(folderId: string): Promise<Entry[]> {
     const folder = resolveId(folderId);
-    await assertInsideRoot(folder);
+    // 경계 확인과 목록 읽기를 함께 한다(#50). 확인이 실패하면 읽은 목록은 버려진다.
+    const [files] = await Promise.all([
+      this.listChildren(folder),
+      assertInsideRoot(folder, undefined, { reading: true }),
+    ]);
+    // 앱 내부 파일(.sharedesk 등)은 탐색기에 노출하지 않는다.
+    const visible = files.filter((f) => !f.title.startsWith("."));
+    for (const file of visible) {
+      if (file.thumbnailLink) rememberThumbnailLink(file.id, file.thumbnailLink);
+    }
+    const entries = visible.map((f) => toEntryV2(f));
+    entries.sort((a, b) =>
+      a.isFolder === b.isFolder
+        ? a.name.localeCompare(b.name, "ko")
+        : a.isFolder
+          ? -1
+          : 1,
+    );
+    return entries;
+  }
+
+  // 경계를 확인하지 않은 날것의 목록 — list()만 부른다.
+  private async listChildren(folder: string): Promise<DriveFileV2[]> {
     // v2 files.list — 항목별 ETag를 왕복 추가 없이 받기 위해서다 (이동 OCC에 필요).
     const files: DriveFileV2[] = [];
     let pageToken: string | undefined;
@@ -1049,20 +1107,7 @@ export class DriveAdapter implements StorageAdapter {
       files.push(...body.items);
       pageToken = body.nextPageToken;
     } while (pageToken);
-    // 앱 내부 파일(.sharedesk 등)은 탐색기에 노출하지 않는다.
-    const visible = files.filter((f) => !f.title.startsWith("."));
-    for (const file of visible) {
-      if (file.thumbnailLink) rememberThumbnailLink(file.id, file.thumbnailLink);
-    }
-    const entries = visible.map((f) => toEntryV2(f));
-    entries.sort((a, b) =>
-      a.isFolder === b.isFolder
-        ? a.name.localeCompare(b.name, "ko")
-        : a.isFolder
-          ? -1
-          : 1,
-    );
-    return entries;
+    return files;
   }
 
   async getStorageUsage(): Promise<StorageUsage> {
@@ -1337,6 +1382,8 @@ export class DriveAdapter implements StorageAdapter {
         );
       }
       throw e;
+    } finally {
+      recentAncestors.clear();
     }
   }
 
@@ -1346,12 +1393,17 @@ export class DriveAdapter implements StorageAdapter {
       throw new StorageError("BAD_ID", "루트 폴더는 삭제할 수 없습니다");
     }
     await assertInsideRoot(real);
-    await driveFetch(`${API}/files/${real}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json; charset=UTF-8" },
-      body: JSON.stringify({ trashed: true }),
-    });
-    thumbnailLinks.delete(`${rootFolderId()}:${real}`);
+    try {
+      await driveFetch(`${API}/files/${real}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json; charset=UTF-8" },
+        body: JSON.stringify({ trashed: true }),
+      });
+    } finally {
+      // 응답을 못 받았어도 지워졌을 수 있다.
+      thumbnailLinks.delete(`${rootFolderId()}:${real}`);
+      recentAncestors.clear();
+    }
   }
 
   // --- 휴지통 ---
@@ -1390,7 +1442,7 @@ export class DriveAdapter implements StorageAdapter {
         continue;
       }
       try {
-        await assertInsideRoot(file.id, file, true);
+        await assertInsideRoot(file.id, file, { allowTrashed: true });
         insideRoot.push(file);
       } catch (error) {
         if (!(error instanceof StorageError && error.code === "NOT_FOUND")) {
@@ -1454,7 +1506,7 @@ export class DriveAdapter implements StorageAdapter {
       // 존재를 알리지 않도록 "휴지통에 없음"으로 응답한다.
       throw new StorageError("NOT_FOUND", "휴지통에 없는 항목입니다");
     }
-    await assertInsideRoot(real, meta, true);
+    await assertInsideRoot(real, meta, { allowTrashed: true });
   }
 
   async restore(id: string): Promise<Entry> {
@@ -1538,7 +1590,7 @@ export class DriveAdapter implements StorageAdapter {
       parents?: string[];
       trashed?: boolean;
     };
-    await assertInsideRoot(real, meta);
+    await assertInsideRoot(real, meta, { reading: true });
     if (meta.mimeType === FOLDER_MIME) {
       throw new StorageError("BAD_ID", "폴더는 다운로드할 수 없습니다");
     }
@@ -1636,13 +1688,13 @@ export class DriveAdapter implements StorageAdapter {
       if (result) return result;
       // 주소가 일찍 만료됐을 수 있다 — 아래에서 새로 받는다.
     }
-    await assertInsideRoot(real);
     const response = await driveFetch(
-      `${API}/files/${real}?fields=thumbnailLink`,
+      `${API}/files/${real}?fields=id,name,parents,trashed,thumbnailLink`,
     );
-    const { thumbnailLink } = (await response.json()) as {
+    const { thumbnailLink, ...meta } = (await response.json()) as AncestryMeta & {
       thumbnailLink?: string;
     };
+    await assertInsideRoot(real, meta, { reading: true });
     if (!thumbnailLink) return null;
     rememberThumbnailLink(real, thumbnailLink);
     return fetchThumbnail(thumbnailLink, large);

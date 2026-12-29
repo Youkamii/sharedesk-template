@@ -1,5 +1,6 @@
 import { currentSpaceFolderId } from "@/lib/space-store";
 import { createHash } from "node:crypto";
+import { after } from "next/server";
 import { getAdapter } from "@/lib/storage";
 import {
   type Entry,
@@ -440,6 +441,18 @@ export async function getLayoutSnapshot(
   return toUnfilteredSnapshot(file);
 }
 
+// 저장된 배치에 지금 항목을 맞춘다 — 사라진 항목의 좌표를 정리하고 새 항목에 빈 칸을 준다.
+function fitLayout(
+  before: LayoutFile,
+  entries: Entry[],
+): { file: LayoutFile; changed: boolean } {
+  const pruned = pruneDeadItems(before, entries);
+  const assigned = assignStablePositions(pruned.file, entries);
+  return pruned.changed || assigned.changed
+    ? { file: { ...assigned.file, rev: before.rev + 1 }, changed: true }
+    : { file: assigned.file, changed: false };
+}
+
 async function getLayoutSnapshotForVerifiedEntries(
   adapter: StorageAdapter,
   folderId: string,
@@ -453,16 +466,8 @@ async function getLayoutSnapshotForVerifiedEntries(
       await assertCurrentFolderIdentity(adapter, folderId, folder.layoutKey);
       const { file: before, version: storageVersion } =
         await readFileVersioned(adapter, fileName, folder.layoutKey);
-      const pruned = pruneDeadItems(before, entries);
-      const assigned = assignStablePositions(pruned.file, entries);
-      if (!pruned.changed && !assigned.changed) {
-        return toSnapshot(assigned.file, entries);
-      }
-
-      const draft: LayoutFile = {
-        ...assigned.file,
-        rev: before.rev + 1,
-      };
+      const { file: draft, changed } = fitLayout(before, entries);
+      if (!changed) return toSnapshot(draft, entries);
       try {
         await assertCurrentFolderIdentity(adapter, folderId, folder.layoutKey);
         await casAndCache(adapter, fileName, draft, storageVersion);
@@ -511,6 +516,21 @@ export async function getFolderEntries(folderId: string): Promise<Entry[]> {
   return getAdapter().list(folderId);
 }
 
+// 처음 배치 저장은 Drive를 대여섯 번 오가 몇 초가 걸린다(#50). 좌표는 이미 정해졌으므로 화면에
+// 먼저 돌려주고 저장은 응답 뒤에 마친다. 저장은 바로 줄(enqueue)에 서서, 곧이어 온 아이콘
+// 옮기기는 이 저장 다음에 처리된다. 실패하면 다음 목록 읽기가 다시 저장한다.
+async function saveAfterResponse(saving: Promise<unknown>): Promise<void> {
+  const settled = saving.catch((error) => {
+    console.error("[layout] 처음 배치를 저장하지 못했습니다", error);
+  });
+  try {
+    after(() => settled);
+  } catch {
+    // 요청 밖(테스트·스크립트)에서는 after()가 던진다 — 끝날 때까지 기다린다.
+    await settled;
+  }
+}
+
 // list와 folderIdentity를 한 흐름에서 읽고 앞뒤 identity를 검증한다. local 경로가
 // 조회 도중 재사용되면 옛 entries를 버리고 전체 목록부터 다시 읽는다.
 export async function getFolderListingWithLayout(
@@ -520,16 +540,30 @@ export async function getFolderListingWithLayout(
   const adapter = getAdapter();
   for (let attempt = 0; attempt < MAX_FOLDER_LIST_ATTEMPTS; attempt++) {
     const folder = await getFolder(adapter, folderId);
-    const entries = await adapter.list(folderId);
+    // 목록과 저장된 배치를 함께 읽는다(#50). 배치를 못 읽은 것은 아래에서 따로 다룬다.
+    const [entries, stored] = await Promise.all([
+      adapter.list(folderId),
+      readFileVersioned(
+        adapter,
+        stateFileName(folder.layoutKey),
+        folder.layoutKey,
+      ).catch((error: unknown) => ({ error })),
+    ]);
     try {
       await assertCurrentFolderIdentity(adapter, folderId, folder.layoutKey);
-      const layout = await getLayoutSnapshotForVerifiedEntries(
-        adapter,
-        folderId,
-        folder,
-        entries,
-      );
-      return { entries, layout };
+      if ("error" in stored) throw stored.error;
+      const layout = fitLayout(stored.file, entries);
+      if (layout.changed) {
+        await saveAfterResponse(
+          getLayoutSnapshotForVerifiedEntries(
+            adapter,
+            folderId,
+            folder,
+            entries,
+          ),
+        );
+      }
+      return { entries, layout: toSnapshot(layout.file, entries) };
     } catch (error) {
       if (error instanceof FolderIdentityConflict) {
         if (attempt + 1 < MAX_FOLDER_LIST_ATTEMPTS) continue;
