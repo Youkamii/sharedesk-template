@@ -73,9 +73,11 @@ export async function GET(req: NextRequest) {
         !inlineType.startsWith("text/") &&
         req.nextUrl.searchParams.get("v")
       ) {
-        // 주소에 수정 시각이 있으면(previewUrl) 본 사진·영상·PDF를 다시 받지 않는다(#50).
-        // 글은 고쳐 쓰는 파일이라 늘 새로 읽는다.
-        headers.set("Cache-Control", "private, max-age=86400");
+        // 주소에 수정 시각이 있으면(previewUrl) 본 사진·영상·PDF를 한동안 다시 받지
+        // 않는다(#50). 글은 고쳐 쓰는 파일이라 늘 새로 읽는다. 로그아웃하거나 다른
+        // 사람으로 들어오면 쿠키가 달라져 다시 서버의 확인을 거친다.
+        headers.set("Cache-Control", "private, max-age=3600");
+        headers.set("Vary", "Cookie");
       }
       if (file.acceptRanges !== false) headers.set("Accept-Ranges", "bytes");
       const length = file.contentLength ?? file.size;

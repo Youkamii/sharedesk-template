@@ -3,7 +3,9 @@
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  useMemo,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   RESIZE_EDGES,
@@ -20,8 +22,6 @@ import {
 } from "@/lib/client/window-sizes";
 import { TASK_BAR, TOP_BAR } from "./ui-scale";
 import styles from "./desktop.module.css";
-
-type MinSize = { minWidth: number; minHeight: number };
 
 // 창의 네 변과 네 모서리(#46). 어느 창이든 <section> 바로 안에 둔다.
 export function ResizeEdges({
@@ -46,11 +46,9 @@ export function trackWindowDrag(
   event: ReactPointerEvent<HTMLElement>,
   {
     edge,
-    minWidth,
-    minHeight,
     onChange,
     onEnd,
-  }: MinSize & {
+  }: {
     edge: ResizeEdge | "move";
     onChange: (rect: WindowRect) => void;
     onEnd?: (rect: WindowRect) => void;
@@ -71,13 +69,14 @@ export function trackWindowDrag(
     width: box.width / scale,
     height: box.height / scale,
   };
+  const { minWidth, minHeight } = getComputedStyle(frame);
   const limits = {
     left: 6,
     top: TOP_BAR + 6,
     right: desk.offsetWidth - 6,
     bottom: desk.offsetHeight - TASK_BAR - 6,
-    minWidth,
-    minHeight,
+    minWidth: parseFloat(minWidth) || 0,
+    minHeight: parseFloat(minHeight) || 0,
   };
   const startX = event.clientX;
   const startY = event.clientY;
@@ -116,15 +115,23 @@ export function windowSizeStyle(size: WindowSize | undefined): CSSProperties {
     : {};
 }
 
+const neverChanges = () => () => undefined;
+
 // 자리를 스스로 들고 있는 창(채팅·최근 파일·링크)의 옮기기와 크기 조절(#52). 건드리기
 // 전에는 CSS가 정한 자리에 뜨고, 크기는 지난번에 맞춘 것을 쓴다.
-export function useWindowFrame(
-  kind: WindowKind,
-  { minWidth, minHeight, maximized = false }: MinSize & { maximized?: boolean },
-) {
-  const [size, setSize] = useState<WindowSize | undefined>(
-    () => readWindowSizes()[kind],
+export function useWindowFrame(kind: WindowKind, maximized = false) {
+  // 채팅 창은 서버에서도 그려진다. 저장된 크기는 화면이 뜬 뒤에 읽어야 첫 그림과 맞는다.
+  const mounted = useSyncExternalStore(
+    neverChanges,
+    () => true,
+    () => false,
   );
+  const remembered = useMemo(
+    () => (mounted ? readWindowSizes()[kind] : undefined),
+    [kind, mounted],
+  );
+  const [resized, setResized] = useState<WindowSize>();
+  const size = resized ?? remembered;
   const [position, setPosition] = useState<{ x: number; y: number } | null>(
     null,
   );
@@ -136,11 +143,9 @@ export function useWindowFrame(
     if (maximized) return;
     trackWindowDrag(event, {
       edge,
-      minWidth,
-      minHeight,
       onChange: ({ x, y, width, height }) => {
         setPosition({ x, y });
-        if (edge !== "move") setSize({ width, height });
+        if (edge !== "move") setResized({ width, height });
       },
       onEnd: (rect) => {
         if (edge !== "move") saveWindowSize(kind, rect);

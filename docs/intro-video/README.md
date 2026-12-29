@@ -78,7 +78,7 @@ node docs/intro-video/render.mjs --tool-dir /경로/video-tool \
 - 글꼴은 `public/fonts/Galmuri11.woff2` 를 그대로 쓴다. 비트맵 글꼴이라 **11의 배수**
   (22px, 33px, 44px …)일 때 가장 또렷하다.
 - 배경·실제 화면 캡처는 저장소의 진짜 자산을 상대 경로로 가져다 쓴다
-  (`../../public/art/*.png`, `../sharedesk-desktop.png`). 이미지를 키울 때는
+  (`../../public/art/*.webp`, `../sharedesk-desktop.png`). 이미지를 키울 때는
   `image-rendering: pixelated` 를 유지한다.
 - 색과 간격은 `DESIGN.md`(Dusk Room OS)와 `src/app/files/desktop.module.css` 를 따른다.
   창·아이콘·작업표시줄은 실제 앱을 본뜬 HTML/CSS 모형이다. 앱을 띄워 녹화하지 않는다

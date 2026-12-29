@@ -53,6 +53,14 @@ export function logicalViewportFor(
   };
 }
 
+// 위아래 띠와 가장자리 틈을 뺀, 창 하나가 차지할 수 있는 가장 큰 넓이.
+export function windowRoom(viewport: ViewportSize): ViewportSize {
+  return {
+    width: viewport.width - 12,
+    height: viewport.height - TOP_BAR - TASK_BAR - 12,
+  };
+}
+
 export function logicalPointerDelta(delta: number, scale: number) {
   return delta / scale;
 }

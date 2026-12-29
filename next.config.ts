@@ -10,8 +10,9 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // 배경 그림은 이름이 곧 내용이다(src/lib/wallpapers.ts) — 들어올 때마다 묻지 않는다.
-        source: "/art/:path*",
+        // 배경 그림과 글꼴(493KB)은 이름이 곧 내용이다(src/lib/wallpapers.ts) — 들어올
+        // 때마다 바뀌었는지 묻지 않는다(#50).
+        source: "/:kind(art|fonts)/:path*",
         headers: [
           {
             key: "Cache-Control",

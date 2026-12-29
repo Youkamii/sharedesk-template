@@ -55,11 +55,7 @@ export default function DeskImportWindow({
   onImported,
   onActivate,
 }: Props) {
-  const frame = useWindowFrame("import", {
-    minWidth: 340,
-    minHeight: 320,
-    maximized,
-  });
+  const frame = useWindowFrame("import", maximized);
   const router = useRouter();
   const [link, setLink] = useState("");
   const [phase, setPhase] = useState<Phase>("input");

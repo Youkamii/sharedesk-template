@@ -642,8 +642,6 @@
 /* 휴지통 창 — folderWindow 골격에서 툴바 줄만 뺀다. */
 .folderWindow.trashWindow {
   grid-template-rows: 32px minmax(0, 1fr) 26px;
-  width: min(480px, calc(100% - 16px));
-  height: min(400px, calc(100% - 120px));
   min-width: 320px;
   min-height: 240px;
 }
@@ -813,8 +811,6 @@
 /* 미리보기 창 */
 .folderWindow.previewWindow {
   grid-template-rows: 30px minmax(0, 1fr) 22px;
-  width: min(760px, calc(100% - 24px));
-  height: min(560px, calc(100% - 116px));
   min-width: 320px;
   min-height: 240px;
 }
@@ -1139,8 +1135,6 @@
 
 .searchWindow {
   grid-template-rows: 32px 42px minmax(0, 1fr) 24px;
-  width: min(760px, calc(100% - 32px));
-  height: min(470px, calc(100% - 122px));
   min-width: 390px;
   min-height: 300px;
 }
@@ -1560,8 +1554,6 @@
 
 .noteWindow {
   grid-template-rows: 32px minmax(0, 1fr) 28px;
-  width: min(560px, calc(100% - 24px));
-  height: min(420px, calc(100% - 140px));
   min-width: 360px;
   min-height: 250px;
 }
@@ -2401,6 +2393,10 @@ button.userName {
 
 .dialogBody > svg { flex: 0 0 auto; }
 .dialogBody p { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 8px; margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.dialogBody p .dialogTargets {
+  overflow-wrap: anywhere;
+}
+
 .dialogBody p small { color: #666b78; }
 .dialogBody label { display: flex; width: 100%; flex-direction: column; gap: 8px; }
 .dialogBody input {

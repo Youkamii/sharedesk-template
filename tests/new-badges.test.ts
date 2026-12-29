@@ -310,9 +310,9 @@ test("배선: 데스크 화면 — 저장소 헬퍼, 목록마다 기준 올리�
   assert.match(view, /addEventListener\("visibilitychange"/);
   // 창마다의 점 기준은 창 상태에 있고, 폴더를 옮기면 비운다.
   assert.match(view, /newBaseline: \{ at: number \| null \} \| null;/);
-  assert.equal(view.match(/newBaseline: null,/g)?.length, 4, "창 생성 + 폴더를 옮기는 세 자리");
+  assert.equal(view.match(/newBaseline: null,/g)?.length, 2, "창을 만들 때와 창이 보여 줄 폴더를 바꿀 때");
   // 폴더 배지: 30초 목록 확인이 부르고, 별도 타이머는 없다. 창으로 열린 폴더는 빼고 캐시는 버린다.
-  const listPoll = view.slice(view.indexOf("const listPoll = window.setInterval"), view.indexOf("}, LIST_POLL_MS);"));
+  const listPoll = view.slice(view.indexOf("const pollLists = () =>"), view.indexOf("keepListFresh(pollLists)"));
   assert.match(listPoll, /refreshFolderBadgesRef\.current\(\)/);
   assert.doesNotMatch(view, /setInterval\(\(\) => void round\(\)/);
   assert.match(view, /\/api\/drive\/list\?folderId=\$\{encodeURIComponent\(folderId\)\}&layout=0/);

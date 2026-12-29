@@ -436,7 +436,15 @@ test("파일 화면은 배율·드래그 고스트·주소창·메모 편집 계
 
   assert.match(source, /data-testid="scaled-desktop-stage"/);
   assert.match(source, /transform: `scale\(\$\{uiScale\}\)`/);
-  assert.match(source, /logicalPointerDelta\(next\.clientX - startX, uiScale\)/);
+  // 아이콘과 창을 끈 거리는 모두 화면 배율로 나눈다.
+  assert.match(source, /logicalPointerDelta\(lastClientX - startX, uiScale\)/);
+  const frame = await readFile(
+    new URL("../src/app/files/window-frame.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(frame, /\(next\.clientX - startX\) \/ scale/);
+  // PDF 위를 지나가도 끄는 손을 놓치지 않는다.
+  assert.match(frame, /setPointerCapture\(event\.pointerId\)/);
   assert.match(source, /document\.elementFromPoint\(clientX, clientY\)/);
   assert.match(source, /data-testid="file-drag-ghost"/);
   assert.match(source, /left: dragGhost\.clientX/);
@@ -939,7 +947,7 @@ test("이미지와 GIF 미리보기는 창의 본문을 채우고 최초 창은 
   );
   assert.match(
     source,
-    /const previewWidth = Math\.min\([\s\S]*?const previewHeight = Math\.min\(/,
+    /const \{ width: previewWidth, height: previewHeight \} =\s*sizeToOpen\("preview"\);/,
   );
   assert.match(
     source,
@@ -1078,7 +1086,7 @@ test("the root desktop plane owns arrow navigation before an icon has focus", as
   );
   assert.match(
     source,
-    /if \(scopeId === ROOT_SCOPE\) plane\.focus\(\{ preventScroll: true \}\)/,
+    /const plane = event\.currentTarget;[\s\S]{0,160}?plane\.focus\(\{ preventScroll: true \}\)/,
   );
   assert.match(
     sharedArrowHandler,
@@ -1641,7 +1649,7 @@ test("다중 선택 다운로드(#103)는 목록 패널을 거치고 기존 다�
   assert.match(source, /\{\(contextMenu\.batchDownload \?\? 0\) > 1 && \(/);
   assert.match(source, /queueDownloads\(\s*selectedDownloadTargets\(/);
   assert.match(source, /선택한 \{count\}개 다운로드/);
-  assert.match(source, /return targets\.length > 1 \? targets : \[\];/);
+  assert.match(source, /return files\.length > 1 \? files : \[\];/);
   // 폴더는 큐에 넣지 않는다 — 단일 다운로드와 같은 규칙이다.
   assert.match(
     source,
@@ -1839,7 +1847,11 @@ test("여러 개를 고르면 지우기와 상위 폴더로 옮기기가 고른 
     "utf8",
   );
   // 단축키와 메뉴가 같은 묶음을 쓴다.
-  assert.match(source, /\{ kind: "delete", scopeId, entries: selectedBatch\(scopeId, entry\) \}/);
+  assert.match(source, /\{ kind: "delete", scopeId, entries: chosen\.length \? chosen : \[entry\] \}/);
+  // 고른 것이 있으면 초점이 남은 아이콘이 아니라 고른 것이 대상이다.
+  assert.match(source, /const chosen = selectedEntries\(scopeId\);\s*const entry =\s*chosen\.length === 0 \|\| chosen\.includes\(focused\)/);
+  // 창을 열거나 고르면 초점이 그 창으로 들어가, 전체 선택이 뒤의 바탕화면에 먹지 않는다.
+  assert.equal(source.match(/enterWindow\((?:id|item\.id|existing\.id)\);/g)?.length, 4);
   assert.match(source, /kind: "delete",\s*scopeId: contextMenu\.scopeId,\s*entries: contextMenuBatch,/);
   assert.match(source, /batch\.length > 1\s*\? moveDraggedEntries\(sourceScopeId, batch, targetFolderId\)/);
   // 나눠 보내는 동안 폴더를 "바뀌는 중"으로 잡아, 남은 항목이 되살아나 보이지 않게 한다.
@@ -1847,7 +1859,16 @@ test("여러 개를 고르면 지우기와 상위 폴더로 옮기기가 고른 
     source.indexOf("async function runFolderBatch"),
     source.indexOf("function clearFromFolder"),
   );
-  assert.match(batch, /pendingFolderMutationsRef\.current\.set\([\s\S]*?runLimited\(entries, BATCH_CONCURRENCY, task\)[\s\S]*?finally/);
+  assert.match(batch, /holdFolders\(folderIds\)[\s\S]*?runLimited\(entries, task\)[\s\S]*?finally \{\s*releaseFolders\(\);/);
+  // 묶음이 폴더를 잡고 있는 동안 그 안의 이동이 폴더가 풀리기를 기다리면 영영 끝나지 않는다.
+  const move = source.slice(
+    source.indexOf("async function moveEntry("),
+    source.indexOf("async function trashDraggedEntry("),
+  );
+  assert.ok(
+    move.indexOf("if (!announce) {") > 0 &&
+      move.indexOf("if (!announce) {") < move.indexOf("await waitForFoldersIdle("),
+  );
   // 전체 선택은 맨 앞 창 안에서만, 입력칸에서는 하지 않는다.
   const keys = source.slice(
     source.indexOf("const handleUnclaimedKey"),
@@ -1906,18 +1927,18 @@ test("본 폴더는 다시 열 때 바로 보이고, 가려진 탭은 조회하�
   );
   assert.equal(
     source.match(/data: remembered \?\? blankFolder\(\),/g)?.length,
-    4,
-    "새 창, 하위 폴더, 상위 폴더, 주소로 가기",
+    2,
+    "새 창을 열 때와, 창이 보여 줄 폴더를 바꿀 때",
   );
   // 바로 보여 준 뒤에도 반드시 최신 목록을 다시 읽는다.
   assert.equal(
     source.match(/void loadDeskWindow\([^;]*?remembered !== null\)/g)?.length,
-    4,
+    2,
   );
   const polling = source.slice(
     source.indexOf("const pollLayouts = () =>"),
     source.indexOf("}, [loadDeskWindow, loadLayout, loadRoot, narrow]);"),
   );
-  assert.match(polling, /if \(!document\.hidden\) poll\(\);/);
-  assert.match(polling, /addEventListener\("visibilitychange"/);
+  assert.match(polling, /if \(!document\.hidden\) pollLayouts\(\);/);
+  assert.match(polling, /keepListFresh\(pollLists\)/);
 });

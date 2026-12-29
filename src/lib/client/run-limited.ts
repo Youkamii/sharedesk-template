@@ -2,8 +2,8 @@
 // 백 개를 고르고 지워도 저장소가 "요청이 너무 많다"며 거절하지 않게 한다.
 export async function runLimited<T, R>(
   items: readonly T[],
-  limit: number,
   task: (item: T) => Promise<R>,
+  limit = 4,
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;

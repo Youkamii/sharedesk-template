@@ -3,8 +3,10 @@
 import { shareUrl, apiPath, spaceSlugFromPathname } from "@/lib/client/api-path";
 import type {
   CSSProperties,
+  Dispatch,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
+  SetStateAction,
 } from "react";
 import {
   useCallback,
@@ -193,12 +195,15 @@ import {
   wallpaperThumb,
   type WallpaperId,
 } from "@/lib/wallpapers";
+import { rememberFolder } from "@/lib/client/folder-memory";
+import { keepListFresh } from "@/lib/client/list-polling";
 import { runLimited } from "@/lib/client/run-limited";
-import type { ResizeEdge } from "@/lib/client/window-resize";
+import type { ResizeEdge, WindowRect } from "@/lib/client/window-resize";
 import {
+  openingSize,
   readWindowSizes,
   saveWindowSize,
-  type WindowKind,
+  type PlacedWindowKind,
   type WindowSizes,
 } from "@/lib/client/window-sizes";
 import {
@@ -231,6 +236,7 @@ import {
   reconcileSavedDraft,
   renamedCrumbsFromEntries,
   uiScaleForViewport,
+  windowRoom,
   TASK_BAR,
   TOP_BAR,
 } from "./ui-scale";
@@ -545,13 +551,6 @@ const FOLDER_COLOR_LABELS: Record<FolderColorId, string> = {
 const MAX_LAYOUT_BATCH_UPDATES = 256;
 const ROOT_DESKTOP_CORRECTION_RETRY_MS = 1_500;
 const LAYOUT_POLL_MS = 5_000;
-const LIST_POLL_MS = 30_000;
-// 다른 탭에 다녀왔을 때, 목록을 읽은 지 이만큼 지났으면 바로 다시 읽는다.
-const RETURN_REFRESH_MS = 5_000;
-// 다시 열 때 바로 보여 주려고 기억해 두는 폴더 수(#50).
-const REMEMBERED_FOLDERS = 60;
-// 여러 개를 옮기거나 지울 때 한 번에 보내는 수(#51).
-const BATCH_CONCURRENCY = 4;
 const PRESENCE_HEARTBEAT_MS = 30_000;
 const DETACHED_LIST_SCOPE_PREFIX = "detached-folder:";
 const TEXT_EDIT_LIMIT = 1024 * 1024;
@@ -1276,7 +1275,7 @@ export default function FilesView({
     },
     [resetRootDesktopCorrectionRetry],
   );
-  // SSR과 첫 하이드레이션은 기본 배경으로 그리고, 저장된 선택은 마운트 후 적용한다.
+  // 고른 배경은 쿠키에 있어 서버가 처음부터 그 그림으로 그려 보낸다(#50).
   const [wallpaperId, setWallpaperId] = useState(
     () => wallpaperById(initialWallpaperId).id,
   );
@@ -1501,6 +1500,10 @@ export default function FilesView({
           }
           return false;
         }
+        // 사라졌거나 더는 볼 수 없는 폴더다 — 다시 열 때 옛 목록을 보여 주지 않는다.
+        if (!isPassingFailure(error)) {
+          rememberedFoldersRef.current.delete(folderId);
+        }
         setDeskWindows((current) =>
           current.map((item) =>
             item.id === windowId && item.path.at(-1)?.id === folderId
@@ -1588,9 +1591,7 @@ export default function FilesView({
         }
       }
     };
-    let listedAt = 0;
     const pollLists = () => {
-      listedAt = Date.now();
       void loadRoot(true);
       for (const item of windowsRef.current) {
         const folderId = item.path.at(-1)?.id;
@@ -1601,33 +1602,15 @@ export default function FilesView({
       // 폴더 아이콘의 NEW 배지(#16 C-2)도 이 확인에 얹어 센다(폴더마다 2분에 한 번).
       void refreshFolderBadgesRef.current();
     };
-    // 가려진 탭은 조회하지 않고, 돌아오면 기다리지 않고 바로 최신으로 바꾼다(#50).
-    const whenVisible = (poll: () => void) => () => {
-      if (!document.hidden) poll();
-    };
-    const onVisibilityChange = () => {
-      if (!document.hidden && Date.now() - listedAt > RETURN_REFRESH_MS) {
-        pollLists();
-      }
-    };
-    const initial = window.setTimeout(() => {
-      listedAt = Date.now();
-      void loadRoot();
-    }, 0);
-    const layoutPoll = window.setInterval(
-      whenVisible(pollLayouts),
-      LAYOUT_POLL_MS,
-    );
-    const listPoll = window.setInterval(whenVisible(pollLists), LIST_POLL_MS);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    // 끊겼다 다시 이어지면 30초를 기다리지 않는다.
-    window.addEventListener("online", pollLists);
+    const initial = window.setTimeout(() => void loadRoot(), 0);
+    const layoutPoll = window.setInterval(() => {
+      if (!document.hidden) pollLayouts();
+    }, LAYOUT_POLL_MS);
+    const stopLists = keepListFresh(pollLists);
     return () => {
-      window.removeEventListener("online", pollLists);
       window.clearTimeout(initial);
       window.clearInterval(layoutPoll);
-      window.clearInterval(listPoll);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopLists();
     };
   }, [loadDeskWindow, loadLayout, loadRoot, narrow]);
 
@@ -1636,13 +1619,7 @@ export default function FilesView({
     for (const item of deskWindows) {
       const folderId = item.path.at(-1)?.id;
       if (!folderId || item.data.loading || item.data.error) continue;
-      // 지웠다 넣어 최근에 본 폴더가 뒤로 가게 한다.
-      remembered.delete(folderId);
-      remembered.set(folderId, item.data);
-    }
-    for (const folderId of remembered.keys()) {
-      if (remembered.size <= REMEMBERED_FOLDERS) break;
-      remembered.delete(folderId);
+      rememberFolder(remembered, folderId, item.data);
     }
   }, [deskWindows]);
 
@@ -2205,28 +2182,32 @@ export default function FilesView({
       minWidth: 390,
       minHeight: 300,
     };
-    const fitFloatingWindow = (
-      x: number,
-      y: number,
-      width: number,
-      height: number,
-    ) =>
-      fitLogicalRect(
-        { x, y, width, height },
+    // 창의 크기는 그대로 두고, 화면 안에 들어오게 자리만 옮긴다.
+    const keepInside = <T extends { x: number; y: number }>(
+      kind: PlacedWindowKind,
+      current: T | null,
+    ): T | null => {
+      if (!current) return current;
+      const size = openingSize(
+        kind,
+        windowSizesRef.current,
+        windowRoom(resizedViewport),
+      );
+      const { x, y } = fitLogicalRect(
+        { x: current.x, y: current.y, ...size },
         resizedViewport,
         {
-          left: 8,
+          left: 6,
           top: TOP_BAR + 6,
-          right: 8,
+          right: 6,
           bottom: TASK_BAR + 6,
-          minWidth: width,
-          minHeight: height,
+          minWidth: size.width,
+          minHeight: size.height,
         },
       );
+      return { ...current, x, y };
+    };
 
-    // 맞춘 크기가 있으면 그 크기로, 없으면 CSS의 기본 크기로 화면 안에 맞춘다.
-    const sizeOf = (kind: WindowKind, width: number, height: number) =>
-      windowSizesRef.current[kind] ?? { width, height };
     setDeskWindows((current) =>
       current.map((item) => {
         const fitted = fitLogicalRect(
@@ -2248,50 +2229,10 @@ export default function FilesView({
         };
       }),
     );
-    setTrashWindow((current) => {
-      if (!current) return current;
-      const size = sizeOf("trash", 480, 400);
-      const fitted = fitFloatingWindow(
-        current.x,
-        current.y,
-        Math.max(320, Math.min(size.width, resizedViewport.width - 16)),
-        Math.max(240, Math.min(size.height, resizedViewport.height - 120)),
-      );
-      return { ...current, x: fitted.x, y: fitted.y };
-    });
-    setSearchWindow((current) => {
-      if (!current) return current;
-      const size = sizeOf("search", 760, 470);
-      const fitted = fitFloatingWindow(
-        current.x,
-        current.y,
-        Math.max(390, Math.min(size.width, resizedViewport.width - 32)),
-        Math.max(300, Math.min(size.height, resizedViewport.height - 122)),
-      );
-      return { ...current, x: fitted.x, y: fitted.y };
-    });
-    setPreviewWindow((current) => {
-      if (!current) return current;
-      const size = sizeOf("preview", 760, 560);
-      const fitted = fitFloatingWindow(
-        current.x,
-        current.y,
-        Math.max(320, Math.min(size.width, resizedViewport.width - 24)),
-        Math.max(240, Math.min(size.height, resizedViewport.height - 140)),
-      );
-      return { ...current, x: fitted.x, y: fitted.y };
-    });
-    setFolderNoteWindow((current) => {
-      if (!current) return current;
-      const size = sizeOf("note", 560, 420);
-      const fitted = fitFloatingWindow(
-        current.x,
-        current.y,
-        Math.max(360, Math.min(size.width, resizedViewport.width - 24)),
-        Math.max(250, Math.min(size.height, resizedViewport.height - 140)),
-      );
-      return { ...current, x: fitted.x, y: fitted.y };
-    });
+    setTrashWindow((current) => keepInside("trash", current));
+    setSearchWindow((current) => keepInside("search", current));
+    setPreviewWindow((current) => keepInside("preview", current));
+    setFolderNoteWindow((current) => keepInside("note", current));
     setContextMenu((current) => {
       if (!current) return current;
       const hasParent = Boolean(
@@ -2661,15 +2602,8 @@ export default function FilesView({
     searchInstanceRef.current = instanceId;
     searchControllerRef.current = controller;
     setContextMenu(null);
+    const { width, height } = sizeToOpen("search");
     setSearchWindow((current) => {
-      const width = Math.min(
-        760,
-        Math.max(390, logicalViewport.width - 32),
-      );
-      const height = Math.min(
-        470,
-        Math.max(300, logicalViewport.height - TOP_BAR - TASK_BAR - 30),
-      );
       return {
         instanceId,
         query,
@@ -2770,45 +2704,6 @@ export default function FilesView({
     );
   }
 
-  function moveSearchWindow(event: ReactPointerEvent<HTMLDivElement>) {
-    if (
-      !searchWindow ||
-      searchWindow.maximized ||
-      (event.target as HTMLElement).closest("button")
-    ) {
-      return;
-    }
-    event.preventDefault();
-    focusSearchWindow();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const originX = searchWindow.x;
-    const originY = searchWindow.y;
-    const onMove = (next: PointerEvent) => {
-      const x = clamp(
-        originX + logicalPointerDelta(next.clientX - startX, uiScale),
-        4,
-        Math.max(4, logicalViewport.width - 120),
-      );
-      const y = clamp(
-        originY + logicalPointerDelta(next.clientY - startY, uiScale),
-        TOP_BAR + 4,
-        Math.max(TOP_BAR + 4, logicalViewport.height - TASK_BAR - 48),
-      );
-      setSearchWindow((current) =>
-        current ? { ...current, x, y } : current,
-      );
-    };
-    const onEnd = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd, { once: true });
-    window.addEventListener("pointercancel", onEnd, { once: true });
-  }
-
   function scopeWindow(scopeId: string) {
     return deskWindows.find((item) => item.id === scopeId);
   }
@@ -2856,13 +2751,11 @@ export default function FilesView({
     ).find((button) => button.dataset.entryId === entryId);
   }
 
-  function focusAfterDelete(scopeId: string, nextEntryIds: string[]) {
+  function focusAfterDelete(scopeId: string, nextEntryId: string | undefined) {
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
-        const next = nextEntryIds
-          .map((entryId) => findEntryButton(scopeId, entryId))
-          .find((button) => !!button);
-        (next ?? scopeCanvas(scopeId))?.focus();
+        const next = nextEntryId && findEntryButton(scopeId, nextEntryId);
+        (next || scopeCanvas(scopeId))?.focus();
       });
     });
   }
@@ -2915,6 +2808,33 @@ export default function FilesView({
         folderMutationVersionsRef.current.get(folderId) ?? 0,
       ] as const),
     );
+  }
+
+  // 폴더를 "바뀌는 중"으로 잡는다. 놓을 때까지 그 폴더의 목록은 받아들이지 않아, 옮기거나
+  // 지운 항목이 옛 목록으로 되살아나지 않는다. 돌려준 함수로 놓으면, 다른 작업까지 모두
+  // 끝나 이제 다시 읽어야 하는 폴더를 알려 준다.
+  function holdFolders(folderIds: string[]): () => string[] {
+    for (const folderId of folderIds) {
+      markFolderMutation(folderId);
+      pendingFolderMutationsRef.current.set(
+        folderId,
+        (pendingFolderMutationsRef.current.get(folderId) ?? 0) + 1,
+      );
+      cancelFolderListRequests(folderId);
+    }
+    return () =>
+      folderIds.filter((folderId) => {
+        markFolderMutation(folderId);
+        const remaining =
+          (pendingFolderMutationsRef.current.get(folderId) ?? 1) - 1;
+        if (remaining > 0) {
+          pendingFolderMutationsRef.current.set(folderId, remaining);
+          return false;
+        }
+        pendingFolderMutationsRef.current.delete(folderId);
+        notifyFolderIdle(folderId);
+        return foldersNeedingRefreshRef.current.delete(folderId);
+      });
   }
 
   function cancelFolderListRequests(folderId: string): boolean {
@@ -3375,6 +3295,7 @@ export default function FilesView({
     );
     if (existing) {
       focusWindow(existing.id);
+      enterWindow(existing.id);
       if (highlightEntry) {
         setSelected({
           scopeId: existing.id,
@@ -3388,16 +3309,7 @@ export default function FilesView({
     }
 
     const id = `folder-${++windowIdRef.current}`;
-    const { width: wantedWidth, height: wantedHeight } =
-      windowSizes.folder ?? { width: 720, height: 500 };
-    const width = Math.min(
-      wantedWidth,
-      Math.max(390, logicalViewport.width - 48),
-    );
-    const height = Math.min(
-      wantedHeight,
-      Math.max(300, logicalViewport.height - 112),
-    );
+    const { width, height } = sizeToOpen("folder");
     const cascade = (windowIdRef.current % 5) * 24;
     const x = clamp(
       (logicalViewport.width - width) / 2 + cascade - 48,
@@ -3429,6 +3341,7 @@ export default function FilesView({
       data: remembered ?? blankFolder(),
     };
     setDeskWindows((current) => [...current, next]);
+    enterWindow(id);
     setAddressStates((current) => ({
       ...current,
       [id]: {
@@ -3456,6 +3369,53 @@ export default function FilesView({
     return root.loading || root.error ? null : root;
   }
 
+  // 키가 이 창으로 가게 초점을 옮긴다(#51). 바탕화면의 폴더 아이콘에 초점이 남아 있으면, 창을
+  // 열고 누른 Ctrl+A·Delete가 바탕화면에 먹는다. 창 안의 입력칸이나 아이콘에 있으면 그대로 둔다.
+  function enterWindow(windowId: string) {
+    window.requestAnimationFrame(() => {
+      const frame = document.querySelector(
+        `[data-folder-window="${windowId}"]`,
+      );
+      if (frame && !frame.contains(document.activeElement)) {
+        scopeCanvas(windowId)?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  // 창이 보여 줄 폴더를 바꾼다. 본 적 있는 폴더면 그 목록부터 보여 주고 뒤에서 최신으로
+  // 바꾼다(#50).
+  function showFolder(windowId: string, path: Crumb[]) {
+    const folderId = path.at(-1)!.id;
+    const remembered = rememberedFolder(folderId);
+    cancelScopeRequests(windowId);
+    setSelected((current) =>
+      current?.scopeId === windowId ? null : current,
+    );
+    setDeskWindows((current) =>
+      current.map((item) =>
+        item.id === windowId
+          ? {
+              ...item,
+              path,
+              sidePreviewLayoutKey: null,
+              labelFilter: null,
+              newBaseline: null,
+              data: remembered ?? blankFolder(),
+            }
+          : item,
+      ),
+    );
+    setAddressStates((current) => ({
+      ...current,
+      [windowId]: { value: folderAddress(path), busy: false, error: null },
+    }));
+    void loadDeskWindow(windowId, folderId, remembered !== null);
+  }
+
+  function sizeToOpen(kind: PlacedWindowKind) {
+    return openingSize(kind, windowSizes, windowRoom(logicalViewport));
+  }
+
   function openFolder(entry: Entry, scopeId: string) {
     setContextMenu(null);
     if (scopeId !== ROOT_SCOPE) {
@@ -3464,34 +3424,7 @@ export default function FilesView({
         ...(currentWindow?.path ?? [{ id: ROOT_ID, name: "ShareDesk" }]),
         { id: entry.id, name: entry.name },
       ];
-      const remembered = rememberedFolder(entry.id);
-      cancelScopeRequests(scopeId);
-      setSelected((current) =>
-        current?.scopeId === scopeId ? null : current,
-      );
-      setDeskWindows((current) =>
-        current.map((item) =>
-          item.id === scopeId
-            ? {
-                ...item,
-                path: nextPath,
-                sidePreviewLayoutKey: null,
-                labelFilter: null,
-                newBaseline: null,
-                data: remembered ?? blankFolder(),
-              }
-            : item,
-        ),
-      );
-      setAddressStates((current) => ({
-        ...current,
-        [scopeId]: {
-          value: folderAddress(nextPath),
-          busy: false,
-          error: null,
-        },
-      }));
-      void loadDeskWindow(scopeId, entry.id, remembered !== null);
+      showFolder(scopeId, nextPath);
       return;
     }
 
@@ -3649,35 +3582,29 @@ export default function FilesView({
     pumpDownloadQueue();
   }
 
-  // 다중 선택 안에서 연 메뉴만 일괄 다운로드를 제안한다 — 선택에 든 파일이
-  // 둘 이상일 때만 의미가 있으므로 하나 이하면 빈 배열이다.
-  function selectedDownloadTargets(scopeId: string, entry: Entry): Entry[] {
-    if (
-      selected?.scopeId !== scopeId ||
-      !selected.layoutKeys.includes(entry.layoutKey)
-    ) {
-      return [];
-    }
+  // 이 자리에서 고른 것. 고른 뒤 다른 사람이 지운 항목은 빠진다.
+  function selectedEntries(scopeId: string): Entry[] {
+    if (selected?.scopeId !== scopeId) return [];
     const keys = new Set(selected.layoutKeys);
-    const targets =
-      scopeData(scopeId)?.entries.filter(
-        (candidate) => keys.has(candidate.layoutKey) && !candidate.isFolder,
-      ) ?? [];
-    return targets.length > 1 ? targets : [];
+    return (scopeData(scopeId)?.entries ?? []).filter((entry) =>
+      keys.has(entry.layoutKey),
+    );
   }
 
   // 고른 것 안에서 부른 동작은 고른 것 전부에, 밖에서 부르면 그 항목 하나에 한다(#51).
   function selectedBatch(scopeId: string, entry: Entry): Entry[] {
-    if (
-      selected?.scopeId !== scopeId ||
-      !selected.layoutKeys.includes(entry.layoutKey)
-    ) {
-      return [entry];
-    }
-    const keys = new Set(selected.layoutKeys);
-    return (scopeData(scopeId)?.entries ?? []).filter((candidate) =>
-      keys.has(candidate.layoutKey),
+    const chosen = selectedEntries(scopeId);
+    return chosen.some((candidate) => candidate.layoutKey === entry.layoutKey)
+      ? chosen
+      : [entry];
+  }
+
+  // 고른 것에 파일이 둘 이상일 때만 한꺼번에 받기를 내놓는다. 폴더는 받을 수 없다.
+  function selectedDownloadTargets(scopeId: string, entry: Entry): Entry[] {
+    const files = selectedBatch(scopeId, entry).filter(
+      (candidate) => !candidate.isFolder,
     );
+    return files.length > 1 ? files : [];
   }
 
   // 닫아도 진행 중인 다운로드는 계속된다 — 끝난 항목만 정리하고 감춘다.
@@ -4145,17 +4072,8 @@ export default function FilesView({
     setContextMenu(null);
     const instanceId = beginPreviewInstance();
     const z = ++zRef.current;
-    const previewWidth = Math.min(
-      windowSizes.preview?.width ?? 760,
-      Math.max(320, logicalViewport.width - 24),
-    );
-    const previewHeight = Math.min(
-      windowSizes.preview?.height ?? 560,
-      Math.max(
-        240,
-        logicalViewport.height - TOP_BAR - TASK_BAR - 24,
-      ),
-    );
+    const { width: previewWidth, height: previewHeight } =
+      sizeToOpen("preview");
     setPreviewWindow({
       instanceId,
       entry,
@@ -4327,42 +4245,6 @@ export default function FilesView({
     );
     if (shouldReload) void loadPreviewText(entry, instanceId);
     return false;
-  }
-
-  function movePreviewWindow(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!previewWindow || previewWindow.maximized) return;
-    if ((event.target as HTMLElement).closest("button")) return;
-    event.preventDefault();
-    const z = ++zRef.current;
-    setPreviewWindow((current) => (current ? { ...current, z } : current));
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const originX = previewWindow.x;
-    const originY = previewWindow.y;
-    const onMove = (next: PointerEvent) => {
-      // 창 폭을 JS에서 알 수 없어(폭은 CSS가 정함) 최소 120px는 화면 안에 남긴다.
-      const x = clamp(
-        originX + logicalPointerDelta(next.clientX - startX, uiScale),
-        4,
-        Math.max(4, logicalViewport.width - 120),
-      );
-      const y = clamp(
-        originY + logicalPointerDelta(next.clientY - startY, uiScale),
-        TOP_BAR + 4,
-        Math.max(TOP_BAR + 4, logicalViewport.height - TASK_BAR - 48),
-      );
-      setPreviewWindow((current) =>
-        current ? { ...current, x, y } : current,
-      );
-    };
-    const onEnd = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd, { once: true });
-    window.addEventListener("pointercancel", onEnd, { once: true });
   }
 
   function focusFolderSidePreview(windowId: string) {
@@ -4614,35 +4496,7 @@ export default function FilesView({
     const item = scopeWindow(windowId);
     if (!item || crumbIndex >= item.path.length - 1) return;
     const nextPath = item.path.slice(0, crumbIndex + 1);
-    const folderId = nextPath.at(-1)!.id;
-    const remembered = rememberedFolder(folderId);
-    cancelScopeRequests(windowId);
-    setSelected((current) =>
-      current?.scopeId === windowId ? null : current,
-    );
-    setDeskWindows((current) =>
-      current.map((value) =>
-        value.id === windowId
-          ? {
-              ...value,
-              path: nextPath,
-              sidePreviewLayoutKey: null,
-              labelFilter: null,
-              newBaseline: null,
-              data: remembered ?? blankFolder(),
-            }
-          : value,
-      ),
-    );
-    setAddressStates((current) => ({
-      ...current,
-      [windowId]: {
-        value: folderAddress(nextPath),
-        busy: false,
-        error: null,
-      },
-    }));
-    void loadDeskWindow(windowId, folderId, remembered !== null);
+    showFolder(windowId, nextPath);
   }
 
   async function navigateAddress(windowId: string) {
@@ -4674,36 +4528,7 @@ export default function FilesView({
       const nextPath = result.crumbs.length
         ? result.crumbs
         : [{ id: ROOT_ID, name: "ShareDesk" }];
-      const remembered = rememberedFolder(result.folderId);
-      cancelScopedRequest(listRequestsRef.current, windowId);
-      cancelScopedRequest(layoutRequestsRef.current, windowId);
-      cancelLayoutSaves(windowId);
-      setSelected((current) =>
-        current?.scopeId === windowId ? null : current,
-      );
-      setDeskWindows((current) =>
-        current.map((value) =>
-          value.id === windowId
-            ? {
-                ...value,
-                path: nextPath,
-                sidePreviewLayoutKey: null,
-                labelFilter: null,
-                newBaseline: null,
-                data: remembered ?? blankFolder(),
-              }
-            : value,
-        ),
-      );
-      setAddressStates((current) => ({
-        ...current,
-        [windowId]: {
-          value: folderAddress(nextPath),
-          busy: false,
-          error: null,
-        },
-      }));
-      void loadDeskWindow(windowId, result.folderId, remembered !== null);
+      showFolder(windowId, nextPath);
     } catch (error) {
       if (
         isAbortError(error) ||
@@ -4731,15 +4556,16 @@ export default function FilesView({
     const instanceId = beginFolderNoteInstance();
     const controller = new AbortController();
     folderNoteLoadControllerRef.current = controller;
+    const { width, height } = sizeToOpen("note");
     const x = clamp(
       item.x + 70,
       8,
-      Math.max(8, logicalViewport.width - 430),
+      Math.max(8, logicalViewport.width - width - 8),
     );
     const y = clamp(
       item.y + 46,
       TOP_BAR + 6,
-      Math.max(TOP_BAR + 6, logicalViewport.height - TASK_BAR - 320),
+      Math.max(TOP_BAR + 6, logicalViewport.height - TASK_BAR - height - 6),
     );
     setFolderNoteWindow({
       instanceId,
@@ -4873,91 +4699,25 @@ export default function FilesView({
     }
   }
 
-  function moveFolderNoteWindow(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!folderNoteWindow || folderNoteWindow.maximized) return;
-    if ((event.target as HTMLElement).closest("button")) return;
-    event.preventDefault();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const originX = folderNoteWindow.x;
-    const originY = folderNoteWindow.y;
-    const onMove = (next: PointerEvent) => {
-      const x = clamp(
-        originX + logicalPointerDelta(next.clientX - startX, uiScale),
-        4,
-        Math.max(4, logicalViewport.width - 120),
-      );
-      const y = clamp(
-        originY + logicalPointerDelta(next.clientY - startY, uiScale),
-        TOP_BAR + 4,
-        Math.max(TOP_BAR + 4, logicalViewport.height - TASK_BAR - 48),
-      );
-      setFolderNoteWindow((current) =>
-        current ? { ...current, x, y } : current,
-      );
-    };
-    const onEnd = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd, { once: true });
-    window.addEventListener("pointercancel", onEnd, { once: true });
-  }
-
+  // 제목줄을 끌어 창을 옮긴다. 제목줄에 있는 단추를 누른 것은 옮기기가 아니다.
   function moveWindow(
-    event: ReactPointerEvent<HTMLDivElement>,
-    item: DeskWindow,
+    event: ReactPointerEvent<HTMLElement>,
+    maximized: boolean,
+    place: (at: { x: number; y: number }) => void,
   ) {
-    if (item.maximized) return;
-    if ((event.target as HTMLElement).closest("button")) return;
-    event.preventDefault();
-    focusWindow(item.id);
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const originX = item.x;
-    const originY = item.y;
-
-    const onMove = (next: PointerEvent) => {
-      const x = clamp(
-        originX + logicalPointerDelta(next.clientX - startX, uiScale),
-        4,
-        Math.max(4, logicalViewport.width - item.width - 4),
-      );
-      const y = clamp(
-        originY + logicalPointerDelta(next.clientY - startY, uiScale),
-        TOP_BAR + 4,
-        Math.max(TOP_BAR + 4, logicalViewport.height - TASK_BAR - 48),
-      );
-      setDeskWindows((current) =>
-        current.map((value) =>
-          value.id === item.id ? { ...value, x, y } : value,
-        ),
-      );
-    };
-    const onEnd = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd, { once: true });
-    window.addEventListener("pointercancel", onEnd, { once: true });
+    if (maximized || (event.target as HTMLElement).closest("button")) return;
+    trackWindowDrag(event, { edge: "move", onChange: place });
   }
 
-  // 폴더 창과 자리를 이 화면이 들고 있는 창(미리보기·검색·휴지통·메모)의 크기 조절.
+  // 변이나 모서리를 끌어 크기를 바꾸고, 그 종류의 창을 다음에 열 때 쓰게 기억한다(#52).
   function resizeWindow(
     event: ReactPointerEvent<HTMLElement>,
     edge: ResizeEdge,
-    kind: WindowKind,
-    [minWidth, minHeight]: [number, number],
-    place: (rect: { x: number; y: number }) => void,
+    kind: PlacedWindowKind,
+    place: (rect: WindowRect) => void,
   ) {
     trackWindowDrag(event, {
       edge,
-      minWidth,
-      minHeight,
       onChange: (rect) => {
         place(rect);
         setWindowSizes((current) => ({
@@ -4967,6 +4727,21 @@ export default function FilesView({
       },
       onEnd: (rect) => saveWindowSize(kind, rect),
     });
+  }
+
+  const placeAt =
+    <T extends { x: number; y: number }>(
+      set: Dispatch<SetStateAction<T | null>>,
+    ) =>
+    ({ x, y }: { x: number; y: number }) =>
+      set((current) => (current ? { ...current, x, y } : current));
+
+  function placeDeskWindow(windowId: string, rect: Partial<WindowRect>) {
+    setDeskWindows((current) =>
+      current.map((value) =>
+        value.id === windowId ? { ...value, ...rect } : value,
+      ),
+    );
   }
 
   function toggleMaximize(item: DeskWindow) {
@@ -5156,14 +4931,20 @@ export default function FilesView({
   }
 
   // 아이콘에서도, 그 파일의 옆 미리보기에서도, 끌어서 고른 뒤 빈 곳에서도 같은 단축키가 먹는다.
+  // 고른 것이 있으면 언제나 고른 것이 대상이다 — 초점은 방금 선택에서 뺀 아이콘에 남아 있을 수 있다.
   function handleEntryShortcut(
     event: Pick<
       KeyboardEvent,
       "key" | "shiftKey" | "metaKey" | "preventDefault"
     >,
     scopeId: string,
-    entry: Entry,
+    focused: Entry,
   ) {
+    const chosen = selectedEntries(scopeId);
+    const entry =
+      chosen.length === 0 || chosen.includes(focused)
+        ? focused
+        : chosen[chosen.length - 1];
     const opener = findEntryButton(scopeId, entry.id);
     if (allowEdit && event.key === "F2") {
       event.preventDefault();
@@ -5176,7 +4957,7 @@ export default function FilesView({
     ) {
       event.preventDefault();
       openDialog(
-        { kind: "delete", scopeId, entries: selectedBatch(scopeId, entry) },
+        { kind: "delete", scopeId, entries: chosen.length ? chosen : [entry] },
         opener,
       );
     }
@@ -5723,33 +5504,7 @@ export default function FilesView({
     if (movingEntryIdsRef.current.has(entry.id)) return false;
     const sourceFolderId = scopeFolderId(sourceScopeId);
     const affectedFolderIds = [...new Set([sourceFolderId, targetFolderId])];
-    affectedFolderIds.forEach((folderId) => {
-      markFolderMutation(folderId);
-      pendingFolderMutationsRef.current.set(
-        folderId,
-        (pendingFolderMutationsRef.current.get(folderId) ?? 0) + 1,
-      );
-    });
-    const finishFolderMutations = () => {
-      const foldersToRefresh: string[] = [];
-      affectedFolderIds.forEach((folderId) => {
-        markFolderMutation(folderId);
-        const remaining =
-          (pendingFolderMutationsRef.current.get(folderId) ?? 1) - 1;
-        if (remaining > 0) {
-          pendingFolderMutationsRef.current.set(folderId, remaining);
-        } else {
-          pendingFolderMutationsRef.current.delete(folderId);
-          notifyFolderIdle(folderId);
-          if (foldersNeedingRefreshRef.current.delete(folderId)) {
-            foldersToRefresh.push(folderId);
-          }
-        }
-      });
-      return foldersToRefresh;
-    };
-    cancelFolderListRequests(sourceFolderId);
-    cancelFolderListRequests(targetFolderId);
+    const releaseFolders = holdFolders(affectedFolderIds);
     movingEntryIdsRef.current.add(entry.id);
     setSelected((current) =>
       removeSelectedLayoutKeys(current, sourceScopeId, [entry.layoutKey]),
@@ -5790,7 +5545,7 @@ export default function FilesView({
       updateFolderEntries(targetFolderId, (entries) =>
         sortedEntries(confirmedMoveEntries(entries, entry.id, body.entry)),
       );
-      const foldersToRefresh = finishFolderMutations();
+      const foldersToRefresh = releaseFolders();
       if (announce) {
         setNotice(t("‘{name}’ 항목을 옮겼습니다", { name: entry.name }));
       }
@@ -5821,10 +5576,16 @@ export default function FilesView({
       affectedFolderIds.forEach((folderId) =>
         foldersNeedingRefreshRef.current.add(folderId),
       );
-      const foldersToRefresh = finishFolderMutations();
+      const foldersToRefresh = releaseFolders();
       if (failureKind === "definitive") {
         if (announce) setNotice(errorMessage(error, t("옮기지 못했습니다")));
         await refreshFolders(foldersToRefresh);
+        return false;
+      }
+      // 묶음으로 옮기는 중이면 폴더를 묶음이 잡고 있다. 여기서 풀리기를 기다리면 서로를
+      // 기다리며 멈춘다 — 실제 위치는 묶음이 다 끝난 뒤 한꺼번에 다시 읽는다.
+      if (!announce) {
+        movingEntryIdsRef.current.delete(entry.id);
         return false;
       }
 
@@ -5878,12 +5639,7 @@ export default function FilesView({
     if (movingEntryIdsRef.current.has(entry.id)) return false;
     const sourceFolderId = scopeFolderId(sourceScopeId);
     const transientKey = `${sourceScopeId}:${entry.layoutKey}`;
-    markFolderMutation(sourceFolderId);
-    pendingFolderMutationsRef.current.set(
-      sourceFolderId,
-      (pendingFolderMutationsRef.current.get(sourceFolderId) ?? 0) + 1,
-    );
-    cancelFolderListRequests(sourceFolderId);
+    const releaseFolder = holdFolders([sourceFolderId]);
     movingEntryIdsRef.current.add(entry.id);
     setSelected((current) =>
       removeSelectedLayoutKeys(current, sourceScopeId, [entry.layoutKey]),
@@ -5932,53 +5688,26 @@ export default function FilesView({
       foldersNeedingRefreshRef.current.add(sourceFolderId);
     } finally {
       movingEntryIdsRef.current.delete(entry.id);
-      markFolderMutation(sourceFolderId);
-      const remaining =
-        (pendingFolderMutationsRef.current.get(sourceFolderId) ?? 1) - 1;
-      if (remaining > 0) {
-        pendingFolderMutationsRef.current.set(sourceFolderId, remaining);
-        foldersNeedingRefreshRef.current.add(sourceFolderId);
-      } else {
-        pendingFolderMutationsRef.current.delete(sourceFolderId);
-        notifyFolderIdle(sourceFolderId);
-        foldersNeedingRefreshRef.current.delete(sourceFolderId);
-        await refreshScope(sourceScopeId, true);
-      }
+      foldersNeedingRefreshRef.current.add(sourceFolderId);
+      // 지우는 사이 창이 다른 폴더로 갔을 수 있다. 창이 아니라 그 폴더를 다시 읽는다.
+      if (releaseFolder().length > 0) await refreshFolders([sourceFolderId]);
     }
     return succeeded;
   }
 
-  // 묶음이 끝날 때까지 폴더를 "바뀌는 중"으로 잡아 둔다. 나눠 보내는 사이에 목록이
-  // 갱신되면 아직 차례가 오지 않은 항목이 되살아나 보인다.
+  // 묶음이 끝날 때까지 폴더를 잡아 둔다. 나눠 보내는 사이에 목록이 갱신되면 아직 차례가
+  // 오지 않은 항목이 되살아나 보인다. 성공한 수를 돌려준다.
   async function runFolderBatch(
     folderIds: string[],
     entries: Entry[],
     task: (entry: Entry) => Promise<boolean>,
   ) {
-    for (const folderId of folderIds) {
-      markFolderMutation(folderId);
-      pendingFolderMutationsRef.current.set(
-        folderId,
-        (pendingFolderMutationsRef.current.get(folderId) ?? 0) + 1,
-      );
-      cancelFolderListRequests(folderId);
-    }
-    let results: boolean[];
+    const releaseFolders = holdFolders(folderIds);
     try {
-      results = await runLimited(entries, BATCH_CONCURRENCY, task);
+      return (await runLimited(entries, task)).filter(Boolean).length;
     } finally {
-      for (const folderId of folderIds) {
-        const remaining =
-          (pendingFolderMutationsRef.current.get(folderId) ?? 1) - 1;
-        if (remaining > 0) {
-          pendingFolderMutationsRef.current.set(folderId, remaining);
-        } else {
-          pendingFolderMutationsRef.current.delete(folderId);
-          notifyFolderIdle(folderId);
-        }
-      }
+      releaseFolders();
     }
-    return results.filter(Boolean).length;
   }
 
   // 고른 것은 차례를 기다리지 않고 바로 자리에서 치운다.
@@ -6061,12 +5790,9 @@ export default function FilesView({
   function openTrash() {
     setContextMenu(null);
     const z = ++zRef.current;
+    const { width, height } = sizeToOpen("trash");
     setTrashWindow((current) => {
       if (current) return { ...current, z, minimized: false };
-      const width = Math.min(
-        480,
-        Math.max(320, logicalViewport.width - 32),
-      );
       return {
         x: clamp(
           (logicalViewport.width - width) / 2 + 60,
@@ -6076,7 +5802,10 @@ export default function FilesView({
         y: clamp(
           TOP_BAR + 52,
           TOP_BAR + 6,
-          logicalViewport.height / 2,
+          Math.max(
+            TOP_BAR + 6,
+            logicalViewport.height - TASK_BAR - height - 6,
+          ),
         ),
         z,
         minimized: false,
@@ -6192,39 +5921,6 @@ export default function FilesView({
     }
   }
 
-  function moveTrashWindow(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!trashWindow || trashWindow.maximized) return;
-    if ((event.target as HTMLElement).closest("button")) return;
-    event.preventDefault();
-    const z = ++zRef.current;
-    setTrashWindow((current) => (current ? { ...current, z } : current));
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const originX = trashWindow.x;
-    const originY = trashWindow.y;
-    const onMove = (next: PointerEvent) => {
-      // 창 폭을 JS에서 알 수 없어(폭은 CSS가 정함) 최소 120px는 화면 안에 남긴다.
-      const x = clamp(
-        originX + logicalPointerDelta(next.clientX - startX, uiScale),
-        4,
-        Math.max(4, logicalViewport.width - 120),
-      );
-      const y = clamp(
-        originY + logicalPointerDelta(next.clientY - startY, uiScale),
-        TOP_BAR + 4,
-        Math.max(TOP_BAR + 4, logicalViewport.height - TASK_BAR - 48),
-      );
-      setTrashWindow((current) => (current ? { ...current, x, y } : current));
-    };
-    const onEnd = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd, { once: true });
-    window.addEventListener("pointercancel", onEnd, { once: true });
-  }
 
   function startSelectionRectangle(
     event: ReactPointerEvent<HTMLDivElement>,
@@ -6239,7 +5935,8 @@ export default function FilesView({
       return;
     }
     const plane = event.currentTarget;
-    if (scopeId === ROOT_SCOPE) plane.focus({ preventScroll: true });
+    // 끌어 고른 뒤 누른 키가 전에 누른 아이콘이 아니라 고른 것에 먹게 한다.
+    plane.focus({ preventScroll: true });
     const bounds = plane.getBoundingClientRect();
     const pointerId = event.pointerId;
     const startX = (event.clientX - bounds.left) / uiScale;
@@ -6628,7 +6325,11 @@ export default function FilesView({
     entry: Entry,
   ) {
     const rect = target.getBoundingClientRect();
-    const menuHeight = entryContextMenuHeight(scopeId, entry);
+    const menuHeight = entryContextMenuHeight(
+      scopeId,
+      entry,
+      selectedDownloadTargets(scopeId, entry).length,
+    );
     setContextMenu({
       x: Math.min(
         logicalClientCoordinate(rect.left + 24, uiScale),
@@ -6643,9 +6344,12 @@ export default function FilesView({
       ),
       scopeId,
       entry,
+      batchDownload: selectedDownloadTargets(scopeId, entry).length,
       opener: target,
     });
-    setSelected({ scopeId, layoutKeys: [entry.layoutKey] });
+    if (selectedBatch(scopeId, entry).length === 1) {
+      setSelected({ scopeId, layoutKeys: [entry.layoutKey] });
+    }
   }
 
   function openShareDialog(entry: Entry) {
@@ -7840,23 +7544,30 @@ export default function FilesView({
     }
   }
 
+  function summarizeNames(entries: Entry[]) {
+    const names = entries.slice(0, 3).map((entry) => entry.name).join(", ");
+    return entries.length > 3
+      ? t("{names} 외 {count}개", { names, count: entries.length - 3 })
+      : names;
+  }
+
   // 확인하면 기다리지 않고 바로 치우고, 결과는 알림으로 알린다(#51). 실패하면 제자리에 돌아온다.
   function trashFromDialog(scopeId: string, entries: Entry[]) {
     const visible = scopeData(scopeId)?.entries ?? [];
     const ids = new Set(entries.map((entry) => entry.id));
     const first = visible.findIndex((entry) => ids.has(entry.id));
     // 지운 자리의 다음 항목, 없으면 앞 항목에서 키보드로 이어 간다.
-    const neighbors = [
+    const neighbor = [
       ...visible.slice(first + 1),
       ...visible.slice(0, Math.max(0, first)).reverse(),
-    ].filter((entry) => !ids.has(entry.id));
+    ].find((entry) => !ids.has(entry.id));
     // 곧 사라질 아이콘으로 포커스를 되돌리지 않는다.
     dialogOpenerRef.current = null;
     closeDialog();
     void (entries.length === 1
       ? trashDraggedEntry(scopeId, entries[0])
       : trashDraggedEntries(scopeId, entries));
-    focusAfterDelete(scopeId, neighbors.slice(0, 1).map((entry) => entry.id));
+    focusAfterDelete(scopeId, neighbor?.id);
   }
 
   async function submitDialog() {
@@ -8404,12 +8115,7 @@ export default function FilesView({
       }
       return;
     }
-    const chosen =
-      selected?.scopeId === scopeId
-        ? entries.find(
-            (entry) => entry.layoutKey === selected.layoutKeys.at(-1),
-          )
-        : undefined;
+    const chosen = selectedEntries(scopeId).at(-1);
     if (chosen) handleEntryShortcut(event, scopeId, chosen);
   });
   useEffect(() => {
@@ -8540,7 +8246,7 @@ export default function FilesView({
               <strong>{t("현재 접속 인원")}</strong>
               {presence.error ? (
                 <>
-                  <p>{presence.error}</p>
+                  <p>{t(presence.error)}</p>
                   <button type="button" onClick={() => void refreshPresence()}>
                     {t("다시 확인")}
                   </button>
@@ -8681,7 +8387,12 @@ export default function FilesView({
           >
             <div
               className={styles.windowTitlebar}
-              onPointerDown={(event) => moveWindow(event, item)}
+              onPointerDown={(event) => {
+                enterWindow(item.id);
+                moveWindow(event, item.maximized, ({ x, y }) =>
+                  placeDeskWindow(item.id, { x, y }),
+                );
+              }}
               onDoubleClick={(event) => {
                 if (!(event.target as HTMLElement).closest("button")) {
                   toggleMaximize(item);
@@ -9004,12 +8715,8 @@ export default function FilesView({
             {!item.maximized && (
               <ResizeEdges
                 onStart={(event, edge) =>
-                  resizeWindow(event, edge, "folder", [390, 300], (rect) =>
-                    setDeskWindows((current) =>
-                      current.map((value) =>
-                        value.id === item.id ? { ...value, ...rect } : value,
-                      ),
-                    ),
+                  resizeWindow(event, edge, "folder", (rect) =>
+                    placeDeskWindow(item.id, rect),
                   )
                 }
               />
@@ -9029,7 +8736,7 @@ export default function FilesView({
               : {
                   left: searchWindow.x,
                   top: searchWindow.y,
-                  ...windowSizeStyle(windowSizes.search),
+                  ...windowSizeStyle(sizeToOpen("search")),
                 }),
             zIndex: searchWindow.z,
           }}
@@ -9038,7 +8745,9 @@ export default function FilesView({
         >
           <div
             className={styles.windowTitlebar}
-            onPointerDown={moveSearchWindow}
+            onPointerDown={(event) =>
+              moveWindow(event, searchWindow.maximized, placeAt(setSearchWindow))
+            }
           >
             <span className={styles.searchGlyph} aria-hidden="true" />
             <strong>
@@ -9115,7 +8824,7 @@ export default function FilesView({
               <div className={styles.canvasMessage} role="alert">
                 <span className={styles.brokenPaper} aria-hidden="true" />
                 <strong>{t("검색하지 못했어요")}</strong>
-                <span>{searchWindow.error}</span>
+                <span>{t(searchWindow.error)}</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -9231,11 +8940,7 @@ export default function FilesView({
           {!searchWindow.maximized && (
             <ResizeEdges
               onStart={(event, edge) =>
-                resizeWindow(event, edge, "search", [390, 300], ({ x, y }) =>
-                  setSearchWindow((current) =>
-                    current ? { ...current, x, y } : current,
-                  ),
-                )
+                resizeWindow(event, edge, "search", placeAt(setSearchWindow))
               }
             />
           )}
@@ -9253,7 +8958,7 @@ export default function FilesView({
               : {
                   left: trashWindow.x,
                   top: trashWindow.y,
-                  ...windowSizeStyle(windowSizes.trash),
+                  ...windowSizeStyle(sizeToOpen("trash")),
                 }),
             zIndex: trashWindow.z,
           }}
@@ -9262,7 +8967,9 @@ export default function FilesView({
         >
           <div
             className={styles.windowTitlebar}
-            onPointerDown={moveTrashWindow}
+            onPointerDown={(event) =>
+              moveWindow(event, trashWindow.maximized, placeAt(setTrashWindow))
+            }
           >
             <span className={styles.trashGlyph} aria-hidden="true" />
             <strong>{t("휴지통")}</strong>
@@ -9312,7 +9019,7 @@ export default function FilesView({
           <div className={styles.trashBody}>
             {trashWindow.error && (
               <p className={styles.trashMessage} role="alert">
-                {trashWindow.error}
+                {t(trashWindow.error)}
               </p>
             )}
             {!trashWindow.error &&
@@ -9446,11 +9153,7 @@ export default function FilesView({
           {!trashWindow.maximized && (
             <ResizeEdges
               onStart={(event, edge) =>
-                resizeWindow(event, edge, "trash", [320, 240], ({ x, y }) =>
-                  setTrashWindow((current) =>
-                    current ? { ...current, x, y } : current,
-                  ),
-                )
+                resizeWindow(event, edge, "trash", placeAt(setTrashWindow))
               }
             />
           )}
@@ -9469,7 +9172,7 @@ export default function FilesView({
               : {
                   left: previewWindow.x,
                   top: previewWindow.y,
-                  ...windowSizeStyle(windowSizes.preview),
+                  ...windowSizeStyle(sizeToOpen("preview")),
                 }),
             zIndex: previewWindow.z,
           }}
@@ -9485,7 +9188,9 @@ export default function FilesView({
         >
           <div
             className={styles.windowTitlebar}
-            onPointerDown={movePreviewWindow}
+            onPointerDown={(event) =>
+              moveWindow(event, previewWindow.maximized, placeAt(setPreviewWindow))
+            }
           >
             <EntryThumbnail entry={previewWindow.entry} size={16} />
             <strong className={styles.previewTitle}>
@@ -9576,7 +9281,7 @@ export default function FilesView({
                 </p>
               ) : previewWindow.textError ? (
                 <p className={styles.trashMessage} role="alert">
-                  {previewWindow.textError}
+                  {t(previewWindow.textError)}
                 </p>
               ) : (
                 <div className={styles.textEditor}>
@@ -9651,11 +9356,7 @@ export default function FilesView({
           {!previewWindow.maximized && (
             <ResizeEdges
               onStart={(event, edge) =>
-                resizeWindow(event, edge, "preview", [320, 240], ({ x, y }) =>
-                  setPreviewWindow((current) =>
-                    current ? { ...current, x, y } : current,
-                  ),
-                )
+                resizeWindow(event, edge, "preview", placeAt(setPreviewWindow))
               }
             />
           )}
@@ -9673,7 +9374,7 @@ export default function FilesView({
               : {
                   left: folderNoteWindow.x,
                   top: folderNoteWindow.y,
-                  ...windowSizeStyle(windowSizes.note),
+                  ...windowSizeStyle(sizeToOpen("note")),
                 }),
             zIndex: folderNoteWindow.z,
           }}
@@ -9686,7 +9387,9 @@ export default function FilesView({
         >
           <div
             className={styles.windowTitlebar}
-            onPointerDown={moveFolderNoteWindow}
+            onPointerDown={(event) =>
+              moveWindow(event, folderNoteWindow.maximized, placeAt(setFolderNoteWindow))
+            }
           >
             <span className={styles.folderNoteGlyph} aria-hidden="true" />
             <strong>
@@ -9740,7 +9443,7 @@ export default function FilesView({
               </p>
             ) : folderNoteWindow.error && !folderNoteWindow.conflict ? (
               <p className={styles.noteMessage} role="alert">
-                {folderNoteWindow.error}
+                {t(folderNoteWindow.error)}
               </p>
             ) : (
               <>
@@ -9768,7 +9471,7 @@ export default function FilesView({
                 />
                 {folderNoteWindow.error && (
                   <p className={styles.editorWarning} role="alert">
-                    {folderNoteWindow.error}
+                    {t(folderNoteWindow.error)}
                   </p>
                 )}
               </>
@@ -9799,11 +9502,7 @@ export default function FilesView({
           {!folderNoteWindow.maximized && (
             <ResizeEdges
               onStart={(event, edge) =>
-                resizeWindow(event, edge, "note", [360, 250], ({ x, y }) =>
-                  setFolderNoteWindow((current) =>
-                    current ? { ...current, x, y } : current,
-                  ),
-                )
+                resizeWindow(event, edge, "note", placeAt(setFolderNoteWindow))
               }
             />
           )}
@@ -10148,7 +9847,10 @@ export default function FilesView({
                   ? styles.activeTask
                   : ""
               }`}
-              onClick={() => focusWindow(item.id)}
+              onClick={() => {
+                focusWindow(item.id);
+                enterWindow(item.id);
+              }}
             >
               <span className={styles.miniFolder} aria-hidden="true" />
               <span className={styles.taskTitle}>{item.path.at(-1)?.name}</span>
@@ -10591,7 +10293,7 @@ export default function FilesView({
                   onClick={() => {
                     const sourceScopeId = contextMenu.scopeId;
                     const entry = contextMenu.entry!;
-                    const batch = selectedBatch(sourceScopeId, entry);
+                    const batch = contextMenuBatch;
                     const targetFolderId = scopeParentFolderId(sourceScopeId);
                     setContextMenu(null);
                     if (!targetFolderId) {
@@ -10920,7 +10622,7 @@ export default function FilesView({
               </dl>
               {properties.error && (
                 <p className={styles.propertiesError} role="alert">
-                  {properties.error}
+                  {t(properties.error)}
                 </p>
               )}
               <div className={styles.dialogActions}>
@@ -11575,11 +11277,21 @@ export default function FilesView({
                   <EntryThumbnail entry={dialog.entries[0]} size={52} />
                   <p>
                     {dialog.entries.length > 1 ? (
-                      <strong>
-                        {t("선택한 {count}개를 삭제할까요?", {
-                          count: dialog.entries.length,
-                        })}
-                      </strong>
+                      <>
+                        <strong>
+                          {t("선택한 {count}개를 삭제할까요?", {
+                            count: dialog.entries.length,
+                          })}
+                        </strong>
+                        <small className={styles.dialogTargets}>
+                          {t("{place}에서: {names}", {
+                            place:
+                              scopeWindow(dialog.scopeId)?.path.at(-1)?.name ??
+                              t("공유 바탕화면"),
+                            names: summarizeNames(dialog.entries),
+                          })}
+                        </small>
+                      </>
                     ) : (
                       <>
                         <strong>‘{dialog.entries[0].name}’</strong>

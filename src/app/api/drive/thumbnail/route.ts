@@ -32,6 +32,8 @@ export async function GET(req: NextRequest) {
           "X-Content-Type-Options": "nosniff",
           // 주소에 수정 시각(v)이 들어 있어 내용이 바뀌면 주소도 바뀐다.
           "Cache-Control": "private, max-age=2592000, immutable",
+          // 로그아웃하거나 다른 사람으로 들어오면 기억한 그림을 쓰지 않는다.
+          Vary: "Cookie",
         },
       });
     } catch (e) {

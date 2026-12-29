@@ -333,6 +333,8 @@ export const EN_FILES: Record<string, string> = {
   "다운로드 목록 닫기": "Close downloads",
   "선택한 {count}개 다운로드": "Download {count} selected",
   "선택한 {count}개를 삭제할까요?": "Delete {count} selected items?",
+  "{place}에서: {names}": "In {place}: {names}",
+  "{names} 외 {count}개": "{names} and {count} more",
   "선택한 {count}개 삭제…": "Delete {count} selected…",
   "선택한 {count}개 상위 폴더로": "Move {count} up a folder",
   "다운로드 {count}개": "{count} downloads",
@@ -425,7 +427,6 @@ export const EN_FILES: Record<string, string> = {
   "삭제하기": "Delete",
   "‘{name}’ 폴더를 만들었습니다": "Created the ‘{name}’ folder",
   "이름을 바꿨습니다": "Renamed",
-  "‘{name}’을 삭제했습니다": "Deleted ‘{name}’",
   "작업을 마치지 못했습니다": "Couldn't finish the operation",
 
   // Google Drive 공유 다이얼로그 (ShareDialog)

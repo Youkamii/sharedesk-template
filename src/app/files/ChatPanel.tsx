@@ -61,10 +61,7 @@ export default function ChatPanel({
   onActivate,
   refreshTick = 0,
 }: Props) {
-  const frame = useWindowFrame("chat", {
-    minWidth: 300,
-    minHeight: 320,
-  });
+  const frame = useWindowFrame("chat");
   const router = useRouter();
   const [messages, setMessages] = useState<ClientChatMessage[]>([]);
   const [draft, setDraft] = useState("");

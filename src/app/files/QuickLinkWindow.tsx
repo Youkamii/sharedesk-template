@@ -76,11 +76,7 @@ export default function QuickLinkWindow({
   onNotice,
   onActivate,
 }: Props) {
-  const frame = useWindowFrame("quick", {
-    minWidth: 390,
-    minHeight: 300,
-    maximized,
-  });
+  const frame = useWindowFrame("quick", maximized);
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<QuickItem[]>([]);

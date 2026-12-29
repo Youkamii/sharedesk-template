@@ -425,6 +425,8 @@ export const JA: Record<string, string> = {
   "다운로드 목록 닫기": "ダウンロード一覧を閉じる",
   "선택한 {count}개 다운로드": "選択した{count}件をダウンロード",
   "선택한 {count}개를 삭제할까요?": "選択した{count}件を削除しますか？",
+  "{place}에서: {names}": "{place}：{names}",
+  "{names} 외 {count}개": "{names} ほか{count}件",
   "선택한 {count}개 삭제…": "選択した{count}件を削除…",
   "선택한 {count}개 상위 폴더로": "{count}件を上のフォルダーへ",
   "다운로드 {count}개": "ダウンロード{count}件",
@@ -517,7 +519,6 @@ export const JA: Record<string, string> = {
   "삭제하기": "削除する",
   "‘{name}’ 폴더를 만들었습니다": "フォルダ「{name}」を作成しました",
   "이름을 바꿨습니다": "名前を変更しました",
-  "‘{name}’을 삭제했습니다": "「{name}」を削除しました",
   "작업을 마치지 못했습니다": "操作を完了できませんでした",
 
   // Google Drive 공유 다이얼로그 (ShareDialog)

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { moveWindowRect, resizeWindowRect } from "../src/lib/client/window-resize";
-import { parseWindowSizes } from "../src/lib/client/window-sizes";
+import { rememberFolder } from "../src/lib/client/folder-memory";
+import { openingSize, parseWindowSizes } from "../src/lib/client/window-sizes";
 import { runLimited } from "../src/lib/client/run-limited";
 
 const origin = { x: 100, y: 100, width: 500, height: 400 };
@@ -52,14 +53,34 @@ test("기억한 창 크기가 깨져 있으면 그 창만 기본 크기를 쓴�
 test("묶음 작업은 정한 수까지만 함께 보내고 결과는 넣은 순서다 (#51)", async () => {
   let running = 0;
   let most = 0;
-  const results = await runLimited([30, 5, 20, 1, 10], 2, async (delay) => {
+  const work = async (delay: number) => {
     running += 1;
     most = Math.max(most, running);
     await new Promise((resolve) => setTimeout(resolve, delay));
     running -= 1;
     return delay * 2;
-  });
+  };
+  const results = await runLimited([30, 5, 20, 1, 10], work, 2);
   assert.deepEqual(results, [60, 10, 40, 2, 20]);
   assert.equal(most, 2);
-  assert.deepEqual(await runLimited([], 4, async () => 1), []);
+  assert.deepEqual(await runLimited([], work), []);
+});
+
+test("창은 기억한 크기로 열되 화면보다 크지 않다 (#52)", () => {
+  const room = { width: 1268, height: 626 };
+  assert.deepEqual(openingSize("trash", {}, room), { width: 480, height: 400 });
+  assert.deepEqual(
+    openingSize("trash", { trash: { width: 900, height: 9999 } }, room),
+    { width: 900, height: 626 },
+  );
+});
+
+test("본 폴더는 최근에 본 예순 개만 기억한다 (#50)", () => {
+  const memory = new Map<string, number>();
+  for (let index = 0; index < 60; index += 1) rememberFolder(memory, `f${index}`, index);
+  rememberFolder(memory, "f0", 100);
+  rememberFolder(memory, "새것", 1);
+  assert.equal(memory.size, 60);
+  assert.equal(memory.get("f0"), 100, "다시 본 폴더는 남는다");
+  assert.equal(memory.has("f1"), false, "가장 오래 안 본 것부터 버린다");
 });

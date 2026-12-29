@@ -1048,14 +1048,17 @@ async function assertNameFree(parent: string, name: string): Promise<void> {
 }
 
 export class DriveAdapter implements StorageAdapter {
-  async getEntry(id: string): Promise<Entry> {
+  async getEntry(
+    id: string,
+    { reading = false }: { reading?: boolean } = {},
+  ): Promise<Entry> {
     const real = resolveId(id);
     const [res] = await Promise.all([
       driveFetch(`${API}/files/${real}?fields=${FILE_FIELDS},parents,trashed`),
       ensureStateDir(),
     ]);
     const file = (await res.json()) as DriveFile;
-    await assertInsideRoot(real, file, { reading: true });
+    await assertInsideRoot(real, file, { reading });
     return toEntry(file, id === ROOT_ID ? ROOT_ID : real);
   }
 

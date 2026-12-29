@@ -40,9 +40,7 @@ export default function MobileTrash({
               : t("요청에 실패했습니다"),
           ),
       ),
-    // request는 렌더마다 새로 만들어지지만 하는 일은 같다. 처음 한 번만 부른다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [request, t],
   );
   useEffect(() => void load(), [load]);
 

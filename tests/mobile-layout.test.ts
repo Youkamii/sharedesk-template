@@ -382,7 +382,7 @@ test("폰에서 사진은 전체 화면으로 열고 방향키로 넘긴다 (#44
 });
 
 test("폰의 뒤로가기 기록은 우리 것만 믿고, 새로고침하면 보던 폴더만 되살린다 (#49)", () => {
-  const home = { trail: [], fromParent: false, search: false, layer: null };
+  const home = { trail: [], fromParent: false, search: false, layer: null, id: "" };
   // 기록이 없거나(처음 들어온 화면) 모르는 모양이면 최상위다.
   assert.deepEqual(readMobileScreen(null), home);
   assert.deepEqual(readMobileScreen({ __NA: true }), home);
@@ -394,6 +394,7 @@ test("폰의 뒤로가기 기록은 우리 것만 믿고, 새로고침하면 보
     fromParent: true,
     search: true,
     layer: "viewer" as const,
+    id: "x",
   };
   const read = readMobileScreen({ __NA: true, sharedeskScreen: deep });
   assert.deepEqual(read, deep);
@@ -423,8 +424,10 @@ test("폰은 권한이 없는 메뉴를 숨기고, 저절로 새로 읽고, 여�
       `${action}는 편집 권한이 있어야 보인다`,
     );
   }
-  assert.match(mobile, /if \(!document\.hidden\) reload\(\);/);
-  assert.match(mobile, /runLimited\(targets, BATCH_CONCURRENCY/);
+  assert.match(mobile, /keepListFresh\(reload\)/);
+  assert.match(mobile, /runLimited\(targets, \(entry\) =>/);
+  // 요청이 끝나기 전에 사용자가 먼저 닫았으면 한 번 더 뒤로 가지 않는다.
+  assert.match(mobile, /const close = closerForNow\(\);[\s\S]{0,120}?await work\(close\)/);
   assert.match(mobile, /\{allowEdit &&\s*trail\.length === 0/);
   assert.match(trash, /action === "purge" &&\s*!window\.confirm\(/);
 });

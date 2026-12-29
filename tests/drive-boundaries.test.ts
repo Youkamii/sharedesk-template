@@ -188,13 +188,15 @@ test("Drive 파일 API는 현재 데스크 밖 스페이스와 내부 영역을 
       await adapter.list("deep-3");
       const before = [asked("deep-1"), asked("deep-2"), asked("deep-3")];
       await adapter.list("deep-3");
-      await adapter.getEntry("deep-file");
+      await adapter.getEntry("deep-file", { reading: true });
       // 대상 자신(deep-3)은 매번 새로 확인하고 그 위는 기억한 것을 쓴다.
       assert.deepEqual([asked("deep-1"), asked("deep-2"), asked("deep-3")], [before[0], before[1], before[2] + 1]);
 
       // 데스크 밖으로 옮겨진 폴더: 쓰기는 기억과 상관없이 곧바로 막힌다.
       files.get("deep-1")!.parents = ["host-root"];
       await denied(adapter.remove("deep-file"));
+      // 공유 링크·폴더 메모·폴더 색은 이 확인 하나에 기대어 쓴다.
+      await denied(adapter.getEntry("deep-file"));
       await denied(adapter.createFolder("deep-3", "새 폴더"));
       await denied(adapter.move("base-file", "deep-3", '"version-1"'));
       // 목록을 청한 폴더 자신이 밖으로 나가면 읽기도 곧바로 막힌다.

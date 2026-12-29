@@ -140,7 +140,9 @@ export function stateAccessDenied(): StorageError {
 }
 
 export interface StorageAdapter {
-  getEntry(id: string): Promise<Entry>;
+  // reading: 화면에 보여 주려는 읽기. 방금 확인한 상위 폴더를 되묻지 않아도 된다(#50).
+  // 쓰기나 공유 전에 "이 데스크의 것인가"를 확인할 때는 넘기지 않는다.
+  getEntry(id: string, options?: { reading?: boolean }): Promise<Entry>;
   list(folderId: string): Promise<Entry[]>;
   isRoot(id: string): Promise<boolean>;
   // 앱 상태(사용자 명단 등)를 루트 폴더 안 숨김 경로에 JSON으로 보관한다.

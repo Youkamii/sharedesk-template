@@ -72,11 +72,7 @@ export default function RecentFilesWindow({
   onKeyboardMenu,
   refreshTick = 0,
 }: Props) {
-  const frame = useWindowFrame("recent", {
-    minWidth: 340,
-    minHeight: 320,
-    maximized,
-  });
+  const frame = useWindowFrame("recent", maximized);
   const router = useRouter();
   const [days, setDays] = useState<number>(DEFAULT_RECENT_DAYS);
   const [data, setData] = useState<RecentFilesResponse | null>(null);

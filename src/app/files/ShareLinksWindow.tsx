@@ -55,11 +55,7 @@ export default function ShareLinksWindow({
   onNotice,
   onActivate,
 }: Props) {
-  const frame = useWindowFrame("links", {
-    minWidth: 340,
-    minHeight: 320,
-    maximized,
-  });
+  const frame = useWindowFrame("links", maximized);
   const router = useRouter();
   const [links, setLinks] = useState<ListedShareLink[]>([]);
   const [loading, setLoading] = useState(true);

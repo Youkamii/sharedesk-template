@@ -15,6 +15,32 @@ export type WindowSizes = Partial<Record<WindowKind, WindowSize>>;
 
 const STORAGE_KEY = "sharedesk.window-sizes";
 
+// 처음 여는 크기. 놓을 자리를 계산할 때와 그릴 때 같은 값을 써야 창이 화면 밖으로 나가지
+// 않는다. 채팅·최근 파일·링크 창은 자리를 CSS가 정하므로 크기도 CSS에 있다. 최소 크기는
+// 모든 창이 CSS의 min-width·min-height를 따른다.
+const DEFAULT_SIZES = {
+  folder: { width: 720, height: 500 },
+  preview: { width: 760, height: 560 },
+  search: { width: 760, height: 470 },
+  trash: { width: 480, height: 400 },
+  note: { width: 560, height: 420 },
+} as const satisfies Partial<Record<WindowKind, WindowSize>>;
+
+export type PlacedWindowKind = keyof typeof DEFAULT_SIZES;
+
+// 지금 열면 차지할 크기 — 맞춘 크기나 처음 크기를 창이 놓일 수 있는 넓이(room) 안으로 줄인다.
+export function openingSize(
+  kind: PlacedWindowKind,
+  sizes: WindowSizes,
+  room: WindowSize,
+): WindowSize {
+  const { width, height } = sizes[kind] ?? DEFAULT_SIZES[kind];
+  return {
+    width: Math.min(width, room.width),
+    height: Math.min(height, room.height),
+  };
+}
+
 function isSize(value: unknown): value is WindowSize {
   const size = value as Partial<WindowSize> | null;
   return (

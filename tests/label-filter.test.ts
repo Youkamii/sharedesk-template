@@ -77,7 +77,7 @@ test("배선: 파일 우클릭 메뉴는 라벨 색, 아이콘에 색 띠, 폴�
   assert.match(view, /aria-pressed=\{labelFilter === null\}/);
   assert.match(view, /aria-pressed=\{labelFilter === color\}/);
   assert.match(view, /labelFilter: FolderColorId \| null;/);
-  assert.equal(view.match(/labelFilter: null,/g)?.length, 4, "창 생성 + 폴더를 옮기는 세 자리");
+  assert.equal(view.match(/labelFilter: null,/g)?.length, 2, "창을 만들 때와 창이 보여 줄 폴더를 바꿀 때");
 
   // 캔버스·옆 미리보기는 보이는 항목만 — 숨는 항목을 미리 보던 중이면 미리보기를 닫는다.
   assert.match(view, /function windowVisibleEntries\(item: DeskWindow\)/);

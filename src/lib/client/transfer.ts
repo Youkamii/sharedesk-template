@@ -83,7 +83,8 @@ type SaveFilePicker = (options: {
   suggestedName: string;
 }) => Promise<SaveFileHandle>;
 
-// 저장 대화상자를 못 쓰는 브라우저의 마지막 수단 — 앵커 클릭으로 브라우저 다운로드에 넘긴다.
+// 브라우저의 내려받기에 바로 넘긴다. 데스크와 폰의 기본 방식이고(#48), 위젯은 저장 위치를
+// 고르는 창을 못 쓸 때만 쓴다.
 export function nativeDownload(url: string, fileName: string): void {
   const anchor = document.createElement("a");
   anchor.href = url;

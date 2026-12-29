@@ -122,6 +122,8 @@
 
 /* 새로고침 뒤에도 같은 파일을 골라 이어올릴 수 있다(#23). */
 .resumeBanner {
+  max-height: 40dvh;
+  overflow-y: auto;
   border: 2px solid #10172b;
   box-shadow: inset 2px 2px 0 #fff8e7, inset -2px -2px 0 #9c8c78;
 }

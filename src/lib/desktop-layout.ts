@@ -237,7 +237,7 @@ async function getFolder(
     return hit.entry;
   }
   if (hit) folderCache.delete(scopedCacheKey(folderId));
-  const entry = await adapter.getEntry(folderId);
+  const entry = await adapter.getEntry(folderId, { reading: true });
   assertFolder(entry);
   folderCache.set(scopedCacheKey(folderId), { entry, exp: Date.now() + FOLDER_CACHE_MS });
   if (folderCache.size > 500) {
@@ -658,7 +658,10 @@ export async function updateLayout(
       let mismatch = false;
       for (const { update, layoutKey } of targets) {
         const version = before.items[layoutKey]?.version ?? 0;
-        if (version !== update.expectedVersion) {
+        // 처음 배치는 응답 뒤에 저장한다(saveAfterResponse). 그 저장을 맡은 서버가 다른
+        // 인스턴스면 여기서는 아직 안 보인다 — 아무도 저장한 적 없는 자리라 덮을 것도 없다.
+        const unsavedFirst = version === 0 && update.expectedVersion === 1;
+        if (version !== update.expectedVersion && !unsavedFirst) {
           mismatch = true;
           break;
         }

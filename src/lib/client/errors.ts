@@ -3,7 +3,7 @@
 // 요청이 서버에 닿지도 못했을 때 브라우저가 주는 영어 문구(Chrome·Firefox·Safari).
 const NETWORK_FAILURE = /failed to fetch|networkerror|load failed/i;
 
-export function isConnectionError(error: unknown): boolean {
+function isConnectionError(error: unknown): boolean {
   return error instanceof TypeError && NETWORK_FAILURE.test(error.message);
 }
 

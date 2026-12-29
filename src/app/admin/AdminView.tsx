@@ -489,7 +489,7 @@ export default function AdminView({
     };
   }, [activeTab, loadStorage]);
 
-  // 바탕화면 선택은 개인 설정 — FilesView와 같은 키의 localStorage에서 읽는다.
+  // 바탕화면 선택은 개인 설정이고 쿠키로 받는다. 0.14까지 localStorage에 둔 값만 여기서 옮긴다.
   // 렌더 직후 한 틱 미뤄 읽어 effect 안의 동기 setState(연쇄 렌더)를 피한다.
   useEffect(() => {
     const initial = window.setTimeout(() => {

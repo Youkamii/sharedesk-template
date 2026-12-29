@@ -80,7 +80,7 @@ Only the host's account is connected to Google Drive. Participants sign in with 
 
 <img align="right" width="300" src="./docs/readme/sharing.png" alt="The sidebar opened from the right edge: Create quick link, Created links, Receive from another desk, Enter public folders and Desktop widget" />
 
-Open the `«` handle on the right edge of the desk. The sidebar holds links, receiving, public folders and the widget download.
+Open the `«` handle on the right edge of the desk. The sidebar holds links, receiving, public folders, your wallpaper and the widget download.
 
 - **Share links** — editors and admins right-click a file or folder to copy a 1-hour link right away, or open **Manage share links…** to choose 1 hour, 24 hours, 7 days or 30 days (7 days by default). Links open without signing in.
 - **Quick link** — drop files and each gets a 1-hour link as soon as its upload finishes. With the window in front, Ctrl+V uploads a copied screenshot the same way. Checked files are deleted when the hour is up; clear the check to keep one on the desk.

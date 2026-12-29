@@ -5,6 +5,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -45,6 +46,10 @@ import {
 } from "@/lib/client/file-activation";
 import { batchMutationNotice } from "@/lib/client/batch-selection";
 import { type Crumb, useMobileScreen } from "@/lib/client/mobile-screen";
+import { createApiJson } from "@/lib/client/api-json";
+import { isPassingFailure } from "@/lib/client/errors";
+import { rememberFolder } from "@/lib/client/folder-memory";
+import { keepListFresh } from "@/lib/client/list-polling";
 import { runLimited } from "@/lib/client/run-limited";
 import {
   formatVisitorDownloadStatus,
@@ -78,15 +83,6 @@ type Props = {
   // 손님은 스페이스 선택(/spaces)에 갈 수 없어 로그아웃만 보인다(#14).
   isGuest?: boolean;
 };
-
-// 다른 사람이 올린 것이 저절로 보이게 다시 읽는 간격 — 데스크와 같다(#49).
-const LIST_POLL_MS = 30_000;
-// 다른 앱에 다녀왔을 때, 목록을 읽은 지 이만큼 지났으면 바로 다시 읽는다.
-const RETURN_REFRESH_MS = 5_000;
-// 다시 들어갈 때 바로 보여 주려고 기억해 두는 폴더 수.
-const REMEMBERED_FOLDERS = 60;
-// 여러 개를 옮기거나 지울 때 한 번에 보내는 수.
-const BATCH_CONCURRENCY = 4;
 
 function rowButtons(list: HTMLElement | null) {
   return Array.from(
@@ -127,7 +123,7 @@ export default function MobileFilesView({
 }: Props) {
   const router = useRouter();
   // 어느 폴더에서 무엇을 열어 두었는지는 방문 기록이 정한다 — 뒤로가기가 하나씩 닫는다(#49).
-  const { screen, open, replace, back } = useMobileScreen();
+  const { screen, open, replace, back, closerForNow } = useMobileScreen();
   const { trail, layer, search: searchMode } = screen;
   // 본 폴더의 마지막 목록. 다시 들어가면 이것부터 보여 주고 뒤에서 최신으로 바꾼다(#50).
   const [listings, setListings] = useState<ReadonlyMap<string, MobileEntry[]>>(
@@ -229,6 +225,17 @@ export default function MobileFilesView({
     [locale],
   );
 
+  // 401·403과 오류 문구는 데스크와 같은 규칙으로 다룬다.
+  const mobileJson = useMemo(() => {
+    const apiJson = createApiJson({
+      translate: t,
+      onUnauthorized: () => router.replace("/"),
+      onForbidden: () => router.refresh(),
+    });
+    return <T,>(path: string, init?: RequestInit) =>
+      apiJson<T>(apiPath(path), init);
+  }, [router, t]);
+
   const currentId = trail.length > 0 ? trail[trail.length - 1].id : rootId;
   // 목록 항목의 "상위 폴더로 이동" 목적지 — 루트에서는 없음.
   const listMoveUpTo =
@@ -262,81 +269,45 @@ export default function MobileFilesView({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, []);
 
-  const loadedAtRef = useRef(0);
   useEffect(() => {
     // 늦게 도착한 옛 응답이 새 폴더를 덮지 않게 한다.
     let alive = true;
-    loadedAtRef.current = Date.now();
-    void (async () => {
-      let gone = false;
-      try {
-        const response = await fetch(
-          apiPath(`/api/drive/list?folderId=${encodeURIComponent(currentId)}`),
-          { cache: "no-store" },
-        );
-        if (!alive) return;
-        if (response.status === 401) {
-          router.replace("/");
-          return;
-        }
-        gone = response.status === 404;
-        if (!response.ok) throw new Error("list");
-        const body = (await response.json()) as { entries: MobileEntry[] };
+    mobileJson<{ entries: MobileEntry[] }>(
+      `/api/drive/list?folderId=${encodeURIComponent(currentId)}`,
+      { cache: "no-store" },
+    ).then(
+      (body) => {
         if (!alive) return;
         setFailure(null);
         setListings((current) => {
           const next = new Map(current);
-          // 지웠다 넣어 최근에 본 폴더가 뒤로 가게 한다.
-          next.delete(currentId);
-          next.set(currentId, sortEntries(body.entries ?? []));
-          for (const folderId of next.keys()) {
-            if (next.size <= REMEMBERED_FOLDERS) break;
-            next.delete(folderId);
-          }
+          rememberFolder(next, currentId, sortEntries(body.entries ?? []));
           return next;
         });
-      } catch {
+      },
+      (error: unknown) => {
         if (!alive) return;
-        setListings((current) => {
-          // 잠깐 끊긴 것이면 보던 목록을 그대로 둔다. 폴더가 사라졌으면 치운다.
-          if (!gone || !current.has(currentId)) return current;
-          const next = new Map(current);
-          next.delete(currentId);
-          return next;
-        });
+        // 잠깐 끊긴 것이면 보던 목록을 그대로 둔다. 사라졌거나 더는 볼 수 없는 폴더면 치운다.
+        if (!isPassingFailure(error)) {
+          setListings((current) => {
+            const next = new Map(current);
+            next.delete(currentId);
+            return next;
+          });
+        }
         setFailure({
           folderId: currentId,
           message: t("목록을 불러오지 못했습니다"),
         });
-      }
-    })();
+      },
+    );
     return () => {
       alive = false;
     };
-  }, [currentId, reloadKey, router, t]);
+  }, [currentId, mobileJson, reloadKey, t]);
 
-  // 다른 사람이 올리거나 지운 것이 저절로 보이게 한다(#49). 가려져 있으면 쉬고, 돌아오면 바로 읽는다.
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (!document.hidden) reload();
-    }, LIST_POLL_MS);
-    const onVisibilityChange = () => {
-      if (
-        !document.hidden &&
-        Date.now() - loadedAtRef.current > RETURN_REFRESH_MS
-      ) {
-        reload();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    // 끊겼다 다시 이어지면 30초를 기다리지 않는다.
-    window.addEventListener("online", reload);
-    return () => {
-      window.removeEventListener("online", reload);
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [reload]);
+  // 다른 사람이 올리거나 지운 것이 저절로 보이게 한다(#49).
+  useEffect(() => keepListFresh(reload), [reload]);
 
   const wasViewingRef = useRef(false);
   useEffect(() => {
@@ -404,10 +375,11 @@ export default function MobileFilesView({
     rows[current + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
   }
 
-  // 상위 폴더에서 들어왔으면 되감고, 검색으로 건너왔으면 상위 폴더를 새로 연다.
+  // 상위 폴더에서 들어왔으면 되감는다. 검색으로 건너왔으면 지금 화면을 상위 폴더로 바꾼다 —
+  // 기록을 쌓으면 최상위에서 뒤로가기가 하위 폴더로 도로 들어간다.
   function goUp() {
     if (screen.fromParent) back();
-    else open({ trail: trail.slice(0, -1) });
+    else replace({ trail: trail.slice(0, -1) });
   }
 
   // 검색은 제출 시 1회 — 폰에서 타이핑마다 전체 트리를 훑게 하면 서버의
@@ -456,25 +428,6 @@ export default function MobileFilesView({
   // 서버 breadcrumbs의 첫 칸은 루트(ShareDesk)다 — trail은 루트를 뺀다.
   function goToCrumbs(crumbs: Crumb[]) {
     replace({ trail: crumbs.slice(1), search: false, fromParent: false });
-  }
-
-  async function mobileJson<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(apiPath(path), init);
-    if (response.status === 401) {
-      router.replace("/");
-      throw new Error(t("세션이 만료되었습니다"));
-    }
-    const parsed = (await response.json().catch(() => null)) as {
-      error?: string;
-    } | null;
-    if (!response.ok) {
-      throw new Error(
-        typeof parsed?.error === "string"
-          ? t(parsed.error)
-          : t("요청에 실패했습니다"),
-      );
-    }
-    return parsed as T;
   }
 
   // 길게 누르면(500ms) 시트, 움직이면 취소. 안드로이드는 롱프레스가
@@ -554,15 +507,15 @@ export default function MobileFilesView({
     work: (entry: MobileEntry) => Promise<unknown>,
   ) {
     const targets = picked;
-    void sheetRun(async () => {
-      const results = await runLimited(targets, BATCH_CONCURRENCY, (entry) =>
+    void sheetRun(async (close) => {
+      const results = await runLimited(targets, (entry) =>
         work(entry).then(
           () => true,
           () => false,
         ),
       );
       const succeeded = results.filter(Boolean).length;
-      back();
+      close();
       setNotice({
         text: batchMutationNotice(action, targets.length, succeeded, true, t),
         kind: succeeded === targets.length ? "info" : "error",
@@ -579,10 +532,11 @@ export default function MobileFilesView({
     changePicked("trash", (entry) => trashOne(entry));
   }
 
-  async function sheetRun(work: () => Promise<void>) {
+  async function sheetRun(work: (close: () => void) => Promise<void>) {
+    const close = closerForNow();
     setBusy(true);
     try {
-      await work();
+      await work(close);
     } catch (error) {
       setNotice({
         text:
@@ -597,7 +551,7 @@ export default function MobileFilesView({
   function sheetRename(entry: MobileEntry) {
     const name = window.prompt(t("새 이름"), entry.name)?.trim();
     if (!name || name === entry.name) return;
-    void sheetRun(async () => {
+    void sheetRun(async (close) => {
       await mobileJson("/api/drive/rename", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -609,7 +563,7 @@ export default function MobileFilesView({
           expectedVersion: entry.version,
         }),
       });
-      back();
+      close();
       setNotice({ text: t("이름을 바꿨습니다"), kind: "info" });
       reload();
     });
@@ -625,9 +579,9 @@ export default function MobileFilesView({
 
   function sheetTrash(entry: MobileEntry) {
     if (!window.confirm(`${entry.name} — ${t("휴지통에 넣을까요?")}`)) return;
-    void sheetRun(async () => {
+    void sheetRun(async (close) => {
       await trashOne(entry);
-      back();
+      close();
       setNotice({
         text: t("‘{name}’을 휴지통에 넣었습니다", { name: entry.name }),
         kind: "info",
@@ -652,9 +606,9 @@ export default function MobileFilesView({
   }
 
   function sheetMoveUp(entry: MobileEntry, targetFolderId: string) {
-    void sheetRun(async () => {
+    void sheetRun(async (close) => {
       await moveOne(entry, targetFolderId);
-      back();
+      close();
       setNotice({ text: t("상위 폴더로 옮겼습니다"), kind: "info" });
       reload();
       // 검색 결과가 떠 있으면 그 목록도 낡았다 — 같은 검색어로 갱신.
@@ -663,7 +617,7 @@ export default function MobileFilesView({
   }
 
   function sheetQuickLink(entry: MobileEntry) {
-    void sheetRun(async () => {
+    void sheetRun(async (close) => {
       const body = await mobileJson<{ link?: { linkId?: string } }>(
         "/api/drive/share-link",
         {
@@ -674,7 +628,7 @@ export default function MobileFilesView({
       );
       if (!body.link?.linkId) throw new Error(t("공유 링크를 만들지 못했습니다"));
       const url = shareUrl(body.link.linkId);
-      back();
+      close();
       try {
         await navigator.clipboard.writeText(url);
         setNotice({
@@ -688,13 +642,13 @@ export default function MobileFilesView({
   }
 
   function sheetColor(entry: MobileEntry, color: string | null) {
-    void sheetRun(async () => {
+    void sheetRun(async (close) => {
       await mobileJson("/api/desktop/folder-color", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: entry.id, color }),
       });
-      back();
+      close();
       reload();
     });
   }

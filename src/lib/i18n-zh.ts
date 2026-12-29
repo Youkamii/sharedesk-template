@@ -419,6 +419,8 @@ export const ZH: Record<string, string> = {
   "다운로드 목록 닫기": "关闭下载列表",
   "선택한 {count}개 다운로드": "下载选中的 {count} 个",
   "선택한 {count}개를 삭제할까요?": "删除所选的 {count} 项？",
+  "{place}에서: {names}": "{place}：{names}",
+  "{names} 외 {count}개": "{names} 等另外 {count} 项",
   "선택한 {count}개 삭제…": "删除所选 {count} 项…",
   "선택한 {count}개 상위 폴더로": "将 {count} 项移到上级",
   "다운로드 {count}개": "{count} 个下载",
@@ -511,7 +513,6 @@ export const ZH: Record<string, string> = {
   "삭제하기": "删除",
   "‘{name}’ 폴더를 만들었습니다": "已创建文件夹“{name}”",
   "이름을 바꿨습니다": "已重命名",
-  "‘{name}’을 삭제했습니다": "已删除“{name}”",
   "작업을 마치지 못했습니다": "操作未能完成",
 
   // Google Drive 공유 다이얼로그 (ShareDialog)
