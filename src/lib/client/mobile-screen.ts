@@ -1,7 +1,7 @@
 // 폰 화면의 방문 기록(#49). 폴더에 들어가거나 무언가를 열 때마다 지금 화면을 기록에 쌓아,
 // 뒤로가기가 사진·메뉴·채팅·검색·하위 폴더를 하나씩 닫고 최상위에서만 데스크를 떠나게 한다.
 // 화면에 무엇이 떠 있는지는 언제나 기록의 맨 위가 정한다.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Crumb = { id: string; name: string };
 
@@ -60,36 +60,43 @@ export function useMobileScreen() {
   const [screen, setScreen] = useState(() =>
     reopenedScreen(readMobileScreen(window.history.state)),
   );
+  // 지금 떠 있는 화면. 늦게 끝난 일이 그사이 바뀐 화면을 알아보는 데 쓴다.
+  const shownRef = useRef(screen);
 
   // 뒤로가기는 곧바로 끝나지 않는다. 닫기를 두 번 눌러도 한 번만 가게 한다.
   const goingBackRef = useRef(false);
-
-  useEffect(() => {
-    const here = readMobileScreen(window.history.state);
-    if (here.search || here.layer) {
-      window.history.replaceState({ [STATE_KEY]: reopenedScreen(here) }, "");
-    }
-    const onPopState = (event: PopStateEvent) => {
-      goingBackRef.current = false;
-      setScreen(readMobileScreen(event.state));
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
-
-  function back() {
+  const back = useCallback(() => {
     if (goingBackRef.current) return;
     goingBackRef.current = true;
     window.history.back();
-  }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      goingBackRef.current = false;
+      shownRef.current = readMobileScreen(event.state);
+      setScreen(shownRef.current);
+    };
+    window.addEventListener("popstate", onPopState);
+    // 덮여 있던 것은 새로고침 뒤 다시 열지 않으므로 그 기록도 되감는다. 남겨 두면 같은
+    // 폴더가 두 번 쌓여 뒤로가기 한 번이 헛돈다.
+    const here = readMobileScreen(window.history.state);
+    if (here.search || here.layer) back();
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [back]);
 
   function show(
     next: Partial<MobileScreen>,
     write: "pushState" | "replaceState",
   ) {
-    const shown = { ...screen, ...next, id: crypto.randomUUID() };
-    window.history[write]({ [STATE_KEY]: shown }, "");
-    setScreen(shown);
+    // Next의 router.refresh()는 지금 기록에서 우리 값을 지운다. 새 화면을 쌓기 전에 다시
+    // 적어 두지 않으면, 돌아왔을 때 보던 폴더가 아니라 최상위가 뜬다.
+    if (write === "pushState") {
+      window.history.replaceState({ [STATE_KEY]: shownRef.current }, "");
+    }
+    shownRef.current = { ...screen, ...next, id: crypto.randomUUID() };
+    window.history[write]({ [STATE_KEY]: shownRef.current }, "");
+    setScreen(shownRef.current);
   }
 
   return {
@@ -103,9 +110,9 @@ export function useMobileScreen() {
     // 지금 화면을 나중에 닫는 함수. 그사이 사용자가 먼저 닫았거나 다른 것을 열었으면
     // 아무것도 하지 않는다 — 폴더에서 튕기거나 데스크를 떠나지 않게.
     closerForNow() {
-      const { id } = readMobileScreen(window.history.state);
+      const { id } = shownRef.current;
       return () => {
-        if (readMobileScreen(window.history.state).id === id) back();
+        if (shownRef.current.id === id) back();
       };
     },
   };

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatSize } from "@/lib/client/mobile-listing";
+import { markTrashHandled, stillInTrash } from "@/lib/client/trash-list";
 import type { TrashEntry } from "@/lib/storage/types";
 import EntryThumbnail from "./EntryThumbnail";
 import styles from "./mobile.module.css";
@@ -30,7 +31,7 @@ export default function MobileTrash({
         cache: "no-store",
       }).then(
         (body) => {
-          setEntries(body.entries);
+          setEntries(stillInTrash(body.entries));
           setError(null);
         },
         (reason: unknown) =>
@@ -67,6 +68,8 @@ export default function MobileTrash({
           }),
         },
       );
+      markTrashHandled([entry]);
+      setEntries((current) => current && stillInTrash(current));
       onNotice(
         result.warning ??
           (action === "restore" ? t("복원했습니다") : t("완전히 삭제했습니다")),

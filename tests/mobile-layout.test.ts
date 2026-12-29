@@ -401,6 +401,17 @@ test("폰의 뒤로가기 기록은 우리 것만 믿고, 새로고침하면 보
   assert.deepEqual(reopenedScreen(read), { ...deep, search: false, layer: null });
 });
 
+test("폰의 기록은 새로고침과 Next의 다시 그리기 뒤에도 어긋나지 않는다 (#49)", async () => {
+  const hook = await readFile(
+    new URL("../src/lib/client/mobile-screen.ts", import.meta.url),
+    "utf8",
+  );
+  // 다시 열지 않는 메뉴·사진의 기록은 남기지 않고 되감는다.
+  assert.match(hook, /if \(here\.search \|\| here\.layer\) back\(\);/);
+  // router.refresh()가 지웠을 수 있는 지금 화면을 다시 적은 뒤에 새 화면을 쌓는다.
+  assert.match(hook, /if \(write === "pushState"\) \{\s*window\.history\.replaceState\(\{ \[STATE_KEY\]: shownRef\.current \}, ""\);/);
+});
+
 test("사진은 옆으로 밀면 넘어가고 아래로 밀면 닫히며, 스치면 그대로다 (#49)", () => {
   assert.equal(swipeAction(-120, 10, 390), "next");
   assert.equal(swipeAction(120, -10, 390), "previous");

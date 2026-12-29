@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { createApiJson } from "../src/lib/client/api-json";
 import { errorMessage, isPassingFailure } from "../src/lib/client/errors";
 import {
   classifyMoveFailure,
@@ -1847,9 +1848,13 @@ test("여러 개를 고르면 지우기와 상위 폴더로 옮기기가 고른 
     "utf8",
   );
   // 단축키와 메뉴가 같은 묶음을 쓴다.
-  assert.match(source, /\{ kind: "delete", scopeId, entries: chosen\.length \? chosen : \[entry\] \}/);
-  // 고른 것이 있으면 초점이 남은 아이콘이 아니라 고른 것이 대상이다.
-  assert.match(source, /const chosen = selectedEntries\(scopeId\);\s*const entry =\s*chosen\.length === 0 \|\| chosen\.includes\(focused\)/);
+  assert.match(source, /\{ kind: "delete", scopeId, entries: targets \}/);
+  // 선택에서 뺀 아이콘에 초점만 남았으면 고른 것이, Tab으로 옮겨 간 아이콘이면 그 아이콘이 대상이다.
+  assert.match(source, /chosen\.includes\(focused\) \|\| passedOver \? chosen : \[focused\]/);
+  // 라벨 필터에 걸러져 안 보이는 것은 지우거나 옮기지 않는다.
+  assert.match(source, /return shownEntries\(scopeId\)\.filter\(\(entry\) => keys\.has\(entry\.layoutKey\)\);/);
+  // 오래 걸린 일이 끝났을 때 창이 다른 폴더로 가 있으면 떠난 폴더를 읽지 않는다.
+  assert.match(source, /async function refreshScope\([\s\S]{0,160}?windowsRef\.current\s*\.find/);
   // 창을 열거나 고르면 초점이 그 창으로 들어가, 전체 선택이 뒤의 바탕화면에 먹지 않는다.
   assert.equal(source.match(/enterWindow\((?:id|item\.id|existing\.id)\);/g)?.length, 4);
   assert.match(source, /kind: "delete",\s*scopeId: contextMenu\.scopeId,\s*entries: contextMenuBatch,/);
@@ -1876,7 +1881,7 @@ test("여러 개를 고르면 지우기와 상위 폴더로 옮기기가 고른 
   );
   assert.match(keys, /shouldIgnoreDesktopSelectionKeydown\(event\.target\)/);
   assert.match(keys, /event\.key\.toLowerCase\(\) === "a"/);
-  assert.match(keys, /handleEntryShortcut\(event, scopeId, chosen\)/);
+  assert.match(keys, /closest\("\[data-desktop-entry\]"\)[\s\S]*?handleEntryShortcut\(event, scopeId, focused\)/);
 });
 
 test("내려받기는 저장 위치 창 없이 바로 시작한다 (#48)", async () => {
@@ -1907,10 +1912,13 @@ test("잠깐 끊긴 것과 진짜 실패를 구분하고 영어 문구를 그대
     "Failed to fetch",
     "NetworkError when attempting to fetch resource.",
     "Load failed",
+    "network error",
   ]) {
     assert.equal(isPassingFailure(new TypeError(text)), true);
     assert.equal(errorMessage(new TypeError(text), "x"), "네트워크 연결이 끊겼습니다");
   }
+  // 본문이 잘려 끝난 응답
+  assert.equal(isPassingFailure(new SyntaxError("Unexpected end of JSON input")), true);
   assert.equal(isPassingFailure(status(502)), true);
   // 폴더가 사라졌거나 권한이 없는 것은 보던 목록을 남겨 두면 안 된다.
   assert.equal(isPassingFailure(status(404)), false);
@@ -1918,6 +1926,19 @@ test("잠깐 끊긴 것과 진짜 실패를 구분하고 영어 문구를 그대
   assert.equal(isPassingFailure(new TypeError("Cannot read properties of null")), false);
   assert.equal(errorMessage(status(404), "x"), "서버 문구");
   assert.equal(errorMessage("?", "기본"), "기본");
+});
+
+test("성공 응답의 본문이 끊기면 빈 목록이 아니라 실패로 알린다 (#49)", async (t) => {
+  const responses = [
+    new Response('{"entries":[', { status: 200 }),
+    new Response("<html>", { status: 502 }),
+    Response.json({ entries: [] }),
+  ];
+  t.mock.method(globalThis, "fetch", async () => responses.shift());
+  const read = createApiJson({ translate: (text) => text, onUnauthorized: () => {} });
+  await assert.rejects(read("/list"), (error: unknown) => isPassingFailure(error));
+  await assert.rejects(read("/list"), /요청에 실패했습니다/);
+  assert.deepEqual(await read("/list"), { entries: [] });
 });
 
 test("본 폴더는 다시 열 때 바로 보이고, 가려진 탭은 조회하지 않는다 (#50)", async () => {

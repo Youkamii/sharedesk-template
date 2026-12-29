@@ -23,7 +23,12 @@ export function createApiJson({
       throw error;
     }
     if (response.status === 403) onForbidden?.();
-    const body = await response.json().catch(() => null);
+    const body = await response.json().catch((error: unknown) => {
+      // 성공이라더니 본문이 도중에 끊겼다. 빈 값으로 넘기면 부르는 쪽이 목록인 줄 알고 읽다
+      // 화면 전체가 멈춘다.
+      if (response.ok) throw error;
+      return null;
+    });
     if (!response.ok) {
       const error = new Error(
         typeof body?.error === "string"

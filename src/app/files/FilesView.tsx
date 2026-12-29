@@ -98,6 +98,7 @@ import {
   matchPendingUpload,
   type PendingUpload,
 } from "@/lib/client/pending-uploads";
+import { markTrashHandled, stillInTrash } from "@/lib/client/trash-list";
 import {
   createUploadQueue,
   proxyUploadPath,
@@ -2760,9 +2761,14 @@ export default function FilesView({
     });
   }
 
-  function refreshScope(scopeId: string, quiet = false) {
+  // 오래 걸린 일 끝에 부르면 그사이 창이 다른 폴더로 갔을 수 있다. 지금 보고 있는 폴더를
+  // 읽는다 — 떠난 폴더를 읽으면 새 폴더를 읽던 요청이 끊겨 "여는 중"에 멈춘다.
+  async function refreshScope(scopeId: string, quiet = false) {
     if (scopeId === ROOT_SCOPE) return loadRoot(quiet);
-    return loadDeskWindow(scopeId, scopeFolderId(scopeId), quiet);
+    const folderId = windowsRef.current
+      .find((item) => item.id === scopeId)
+      ?.path.at(-1)?.id;
+    return folderId ? loadDeskWindow(scopeId, folderId, quiet) : false;
   }
 
   function markFolderMutation(folderId: string) {
@@ -3583,12 +3589,17 @@ export default function FilesView({
   }
 
   // 이 자리에서 고른 것. 고른 뒤 다른 사람이 지운 항목은 빠진다.
+  function shownEntries(scopeId: string): Entry[] {
+    if (scopeId === ROOT_SCOPE) return rootData.entries;
+    const item = scopeWindow(scopeId);
+    return item ? windowVisibleEntries(item) : [];
+  }
+
+  // 라벨 필터에 걸러져 안 보이게 된 것은 고른 적이 있어도 대상이 아니다.
   function selectedEntries(scopeId: string): Entry[] {
     if (selected?.scopeId !== scopeId) return [];
     const keys = new Set(selected.layoutKeys);
-    return (scopeData(scopeId)?.entries ?? []).filter((entry) =>
-      keys.has(entry.layoutKey),
-    );
+    return shownEntries(scopeId).filter((entry) => keys.has(entry.layoutKey));
   }
 
   // 고른 것 안에서 부른 동작은 고른 것 전부에, 밖에서 부르면 그 항목 하나에 한다(#51).
@@ -4931,7 +4942,8 @@ export default function FilesView({
   }
 
   // 아이콘에서도, 그 파일의 옆 미리보기에서도, 끌어서 고른 뒤 빈 곳에서도 같은 단축키가 먹는다.
-  // 고른 것이 있으면 언제나 고른 것이 대상이다 — 초점은 방금 선택에서 뺀 아이콘에 남아 있을 수 있다.
+  // 초점이 있는 아이콘이 고른 것 가운데 하나면 고른 것 전부가, 아니면 그 아이콘이 대상이다. 다만
+  // Ctrl을 누른 채 선택에서 뺐거나 지나온 아이콘은 초점만 남은 자리라, 그때도 고른 것이 대상이다.
   function handleEntryShortcut(
     event: Pick<
       KeyboardEvent,
@@ -4941,10 +4953,17 @@ export default function FilesView({
     focused: Entry,
   ) {
     const chosen = selectedEntries(scopeId);
-    const entry =
-      chosen.length === 0 || chosen.includes(focused)
-        ? focused
-        : chosen[chosen.length - 1];
+    const cursor =
+      keyboardSelectionRef.current?.scopeId === scopeId
+        ? keyboardSelectionRef.current.state
+        : null;
+    const passedOver =
+      cursor?.focusLayoutKey === focused.layoutKey &&
+      !cursor.selectedLayoutKeys.includes(focused.layoutKey);
+    const targets =
+      chosen.includes(focused) || passedOver ? chosen : [focused];
+    const entry = targets.includes(focused) ? focused : targets.at(-1);
+    if (!entry) return;
     const opener = findEntryButton(scopeId, entry.id);
     if (allowEdit && event.key === "F2") {
       event.preventDefault();
@@ -4957,7 +4976,7 @@ export default function FilesView({
     ) {
       event.preventDefault();
       openDialog(
-        { kind: "delete", scopeId, entries: chosen.length ? chosen : [entry] },
+        { kind: "delete", scopeId, entries: targets },
         opener,
       );
     }
@@ -5771,7 +5790,12 @@ export default function FilesView({
       );
       setTrashWindow((current) =>
         current
-          ? { ...current, entries: body.entries, loading: false, error: null }
+          ? {
+              ...current,
+              entries: stillInTrash(body.entries),
+              loading: false,
+              error: null,
+            }
           : current,
       );
     } catch (error) {
@@ -5874,33 +5898,38 @@ export default function FilesView({
 
   async function trashAction(
     action: "restore" | "purge" | "empty",
-    id?: string,
-    version?: string,
+    target?: TrashEntry,
   ) {
     if (!allowEdit) return;
-    const busyId = id ?? "__empty__";
+    const busyId = target?.id ?? "__empty__";
+    const targets = target ? [target] : (trashWindow?.entries ?? []);
     setTrashWindow((current) =>
       current ? { ...current, busyId, confirmId: null } : current,
     );
     try {
-      const result = await apiJson<{ warning?: string | null }>(
+      const result = await apiJson<{
+        warning?: string | null;
+        fileIds?: string[];
+      }>(
         apiPath("/api/drive/trash"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action,
-            id,
-            version,
-            targets:
-              action === "empty"
-                ? (trashWindow?.entries ?? []).map((entry) => ({
-                    id: entry.id,
-                    version: entry.version,
-                  }))
-                : undefined,
+            id: target?.id,
+            version: target?.version,
+            targets: target
+              ? undefined
+              : targets.map(({ id, version }) => ({ id, version })),
           }),
         },
+      );
+      // 비우기는 일부만 될 수 있어, 서버가 지웠다고 한 것만 뺀다.
+      markTrashHandled(
+        target
+          ? targets
+          : targets.filter((entry) => result.fileIds?.includes(entry.id)),
       );
       setNotice(
         result.warning ??
@@ -5915,7 +5944,14 @@ export default function FilesView({
       setNotice(errorMessage(error, t("휴지통 작업에 실패했습니다")));
     } finally {
       setTrashWindow((current) =>
-        current ? { ...current, busyId: null, loading: true } : current,
+        current
+          ? {
+              ...current,
+              entries: stillInTrash(current.entries),
+              busyId: null,
+              loading: true,
+            }
+          : current,
       );
       await loadTrash();
     }
@@ -8012,11 +8048,7 @@ export default function FilesView({
   const contextMenuBatch = contextMenu?.entry
     ? selectedBatch(contextMenu.scopeId, contextMenu.entry)
     : [];
-  const activeSelections = selected
-    ? (scopeData(selected.scopeId)?.entries.filter((entry) =>
-        selected.layoutKeys.includes(entry.layoutKey),
-      ) ?? [])
-    : [];
+  const activeSelections = selected ? selectedEntries(selected.scopeId) : [];
   const downloadSummary = downloadQueueSummary(downloadItems);
   const sentUploadBytes = (id: string) =>
     activeTransfers.find((transfer) => transfer.id === id)?.transferred ?? 0;
@@ -8089,7 +8121,7 @@ export default function FilesView({
       (target === document.body && topManagedWindowZ === 0);
     const scopeId = item?.id ?? (onRoot ? ROOT_SCOPE : null);
     if (!scopeId) return;
-    const entries = item ? windowVisibleEntries(item) : rootData.entries;
+    const entries = shownEntries(scopeId);
 
     if (
       (event.ctrlKey || event.metaKey) &&
@@ -8115,8 +8147,14 @@ export default function FilesView({
       }
       return;
     }
-    const chosen = selectedEntries(scopeId).at(-1);
-    if (chosen) handleEntryShortcut(event, scopeId, chosen);
+    // 아이콘에 딸린 ↓·메뉴 단추에 초점이 있으면 그 아이콘에서 누른 것과 같다.
+    const iconId = target
+      .closest("[data-desktop-entry]")
+      ?.querySelector<HTMLElement>("[data-entry-id]")?.dataset.entryId;
+    const focused =
+      entries.find((entry) => entry.id === iconId) ??
+      selectedEntries(scopeId).at(-1);
+    if (focused) handleEntryShortcut(event, scopeId, focused);
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => handleUnclaimedKey(event);
@@ -9054,7 +9092,7 @@ export default function FilesView({
                         className={styles.trashDanger}
                         disabled={trashWindow.busyId !== null}
                         onClick={() =>
-                          void trashAction("purge", entry.id, entry.version)
+                          void trashAction("purge", entry)
                         }
                       >
                         {t("삭제 확인")}
@@ -9076,7 +9114,7 @@ export default function FilesView({
                       <button
                         type="button"
                         disabled={trashWindow.busyId !== null}
-                        onClick={() => void trashAction("restore", entry.id)}
+                        onClick={() => void trashAction("restore", entry)}
                       >
                         {trashWindow.busyId === entry.id ? "…" : t("복원")}
                       </button>
