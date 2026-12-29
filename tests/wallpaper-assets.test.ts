@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fragmentShader } from "../src/app/files/wallpaper-shader";
-import { WALLPAPERS } from "../src/lib/wallpapers";
+import {
+  WALLPAPERS,
+  isWallpaperId,
+  wallpaperById,
+  wallpaperThumb,
+} from "../src/lib/wallpapers";
 
 const root = new URL("../", import.meta.url);
 
@@ -15,7 +20,7 @@ test("dawn wallpaper keeps its id while using the accurate dawn-light label", as
 
   assert.match(
     source,
-    /\{ id: "dawn", name: "여명", src: "\/art\/wall-dawn\.png" \}/,
+    /\{ id: "dawn", name: "여명", src: "\/art\/wall-dawn\.webp" \}/,
   );
   // 표 라벨은 헤더 행과 통일하려고 굵게 쓴다 — 굵기 표기는 선택적으로 본다.
   assert.match(readme, /\|\s*\*{0,2}Dawn\*{0,2}\s*\|\s*\*{0,2}Night [Tt]ide\*{0,2}\s*\|/);
@@ -44,8 +49,14 @@ function imageSize(image: Buffer): [number, number] {
 for (const wallpaper of WALLPAPERS) {
   test(`${wallpaper.id} 배경 그림이 화면을 채울 크기로 있다`, async () => {
     const file = (src: string) => readFile(new URL(`public${src}`, root));
-    const [width, height] = imageSize(await file(wallpaper.src));
+    const image = await file(wallpaper.src);
+    const [width, height] = imageSize(image);
     assert.ok(width >= 1_500 && height >= 990);
+    // 첫 화면에서 받는 가장 큰 그림이다 — 다시 무거워지지 않게 한다(#50).
+    assert.ok(image.length < 500 * 1024, `${image.length} 바이트`);
+    const thumb = await file(wallpaperThumb(wallpaper.id));
+    assert.deepEqual(imageSize(thumb), [240, 160]);
+    assert.ok(thumb.length < 20 * 1024);
     if (!wallpaper.scene) return;
     // 움직이는 배경은 그림과 자리가 똑같은 마스크가 있어야 물·하늘·불빛이 어긋나지 않는다.
     assert.deepEqual([width, height], [1_536, 1_024]);
@@ -66,4 +77,17 @@ test("움직이는 배경은 동작 줄이기와 그래픽 미지원에서 고�
   assert.match(motion, /prefers-reduced-motion: reduce/);
   assert.match(motion, /if \(!gl\) return;/);
   assert.match(motion, /webglcontextlost/);
+});
+
+test("고른 배경은 쿠키에서 읽고, 모르는 값이면 기본 그림을 쓴다 (#50)", async () => {
+  assert.equal(wallpaperById("tide").id, "tide");
+  for (const unknown of [null, undefined, "", "constructor", "../x"]) {
+    assert.equal(wallpaperById(unknown).id, "dusk");
+    assert.equal(isWallpaperId(unknown), false);
+  }
+  // 두 화면 모두 서버가 쿠키를 읽어 첫 화면부터 고른 그림을 보낸다.
+  for (const page of ["files", "admin"]) {
+    const source = await readFile(new URL(`src/app/${page}/page.tsx`, root), "utf8");
+    assert.match(source, /cookieStore\.get\(WALLPAPER_COOKIE\)\?\.value/);
+  }
 });

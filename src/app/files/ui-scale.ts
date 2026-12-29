@@ -1,6 +1,9 @@
 export const BASE_DESKTOP_WIDTH = 1280;
 export const BASE_DESKTOP_HEIGHT = 720;
 export const MAX_UI_SCALE = 1.5;
+// 데스크 위아래에 늘 떠 있는 띠의 높이 — 창은 그 사이에 놓인다.
+export const TOP_BAR = 34;
+export const TASK_BAR = 48;
 
 // 이 너비 미만에서는 자유 배치 데스크탑 대신 세로 목록을 쓴다. 데스크탑은
 // 논리 좌표를 화면에 맞춰 축소하는데, 세로 모바일에서는 배율이 0.3까지

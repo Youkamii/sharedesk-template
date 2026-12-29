@@ -33,8 +33,13 @@ import {
 import type { User } from "@/lib/users";
 import { isCliSession } from "@/lib/cli-session";
 import {
-  WALLPAPER_STORAGE_KEY,
+  saveWallpaperChoice,
+  takeLegacyWallpaperChoice,
+} from "@/lib/client/wallpaper-choice";
+import {
   WALLPAPERS,
+  wallpaperById,
+  wallpaperThumb,
   type WallpaperId,
 } from "@/lib/wallpapers";
 import styles from "./admin.module.css";
@@ -199,10 +204,16 @@ function formatDuration(minutes: number, t: Translator): string {
   return t("{분}분", { 분: minutes });
 }
 
-export default function AdminView({ locale, space, hasMemberRoster }: {
+export default function AdminView({
+  locale,
+  space,
+  hasMemberRoster,
+  initialWallpaperId,
+}: {
   locale: Locale;
   space: AccessibleSpace | null;
   hasMemberRoster: boolean;
+  initialWallpaperId: string | null;
 }) {
   const filesHref = space ? "/" + space.slug + "/files" : "/files";
   const router = useRouter();
@@ -255,7 +266,9 @@ export default function AdminView({ locale, space, hasMemberRoster }: {
     latestNotes: string | null;
     failed: boolean;
   } | null>(null);
-  const [wallpaperId, setWallpaperId] = useState<WallpaperId>("dusk");
+  const [wallpaperId, setWallpaperId] = useState(
+    () => wallpaperById(initialWallpaperId).id,
+  );
   // 테마는 아직 기본 하나뿐이라 선택 상태만 보여 준다.
   const [themeId, setThemeId] = useState<ThemeId>("classic");
 
@@ -480,14 +493,8 @@ export default function AdminView({ locale, space, hasMemberRoster }: {
   // 렌더 직후 한 틱 미뤄 읽어 effect 안의 동기 setState(연쇄 렌더)를 피한다.
   useEffect(() => {
     const initial = window.setTimeout(() => {
-      try {
-        const saved = window.localStorage.getItem(WALLPAPER_STORAGE_KEY);
-        if (saved && WALLPAPERS.some((wallpaper) => wallpaper.id === saved)) {
-          setWallpaperId(saved as WallpaperId);
-        }
-      } catch {
-        // 저장소 접근이 막힌 브라우저에서는 기본값을 보여 준다.
-      }
+      const legacyWallpaper = takeLegacyWallpaperChoice();
+      if (legacyWallpaper) setWallpaperId(legacyWallpaper);
     }, 0);
     return () => window.clearTimeout(initial);
   }, []);
@@ -1058,11 +1065,7 @@ export default function AdminView({ locale, space, hasMemberRoster }: {
 
   function selectWallpaper(id: WallpaperId) {
     setWallpaperId(id);
-    try {
-      window.localStorage.setItem(WALLPAPER_STORAGE_KEY, id);
-    } catch {
-      // 시크릿 모드 등에서 저장이 막혀도 이 화면의 선택 표시는 유지된다.
-    }
+    saveWallpaperChoice(id);
   }
 
   const buttonClass = styles.pixelButton;
@@ -2190,7 +2193,9 @@ export default function AdminView({ locale, space, hasMemberRoster }: {
                       >
                         <span
                           className={styles.wallpaperThumb}
-                          style={{ backgroundImage: `url(${wallpaper.src})` }}
+                          style={{
+                            backgroundImage: `url(${wallpaperThumb(wallpaper.id)})`,
+                          }}
                           aria-hidden="true"
                         />
                         <span className={styles.wallpaperName}>

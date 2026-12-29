@@ -6,6 +6,7 @@ import { resolveSpaceSession, runWithSpace, toSpaceContext } from "@/lib/space-c
 import { SPACE_HEADER } from "@/lib/space-slug";
 import { getSpace } from "@/lib/spaces";
 import { getDeskSettingsOrDefault } from "@/lib/users";
+import { WALLPAPER_COOKIE } from "@/lib/wallpapers";
 import AdminView from "./AdminView";
 
 export default async function AdminPage() {
@@ -42,6 +43,7 @@ export default async function AdminPage() {
       locale={locale}
       space={space ? { slug: space.slug, name: space.name } : null}
       hasMemberRoster={!!space?.folderId}
+      initialWallpaperId={cookieStore.get(WALLPAPER_COOKIE)?.value ?? null}
     />
   );
 }

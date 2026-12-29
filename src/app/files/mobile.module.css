@@ -2,11 +2,11 @@
    (DESIGN.md, desktop.module.css)를 그대로 따르고, 터치 대상은 44px 이상으로
    잡는다(DESIGN.md: 터치 화면은 comfortable). */
 
+/* 높이를 화면에 고정하고 목록만 굴린다 — 파일이 많아도 머리띠와 아래 단추가 늘 보인다(#49). */
 .screen {
   display: flex;
-  flex: 1;
+  height: 100dvh;
   flex-direction: column;
-  min-height: 100dvh;
   background: #10172b;
   font-family: var(--font-pixel), var(--font-geist-sans), sans-serif;
 }
@@ -88,6 +88,38 @@
   background: #a3323c;
 }
 
+/* 알림은 목록을 밀지 않고 위에 뜬다(#49) — 사라지는 순간 줄이 움직여 엉뚱한 파일이 눌리지
+   않게. 사진 보기·메뉴 위에서도 보인다. */
+.snack {
+  position: fixed;
+  right: 12px;
+  bottom: calc(112px + env(safe-area-inset-bottom));
+  left: 12px;
+  z-index: 90;
+  margin: 0;
+  padding: 12px 14px;
+  color: #10172b;
+  background: #ffd27d;
+  border: 2px solid #10172b;
+  box-shadow: inset 2px 2px 0 #fff4d2, 3px 3px 0 rgb(8 13 28 / 55%);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.snack[data-kind="stale"] {
+  padding: 7px 12px;
+  background: #e5d6b7;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.snack[data-kind="error"] {
+  color: #fff4d2;
+  background: #a3323c;
+  box-shadow: 3px 3px 0 rgb(8 13 28 / 55%);
+}
+
 /* 새로고침 뒤에도 같은 파일을 골라 이어올릴 수 있다(#23). */
 .resumeBanner {
   border: 2px solid #10172b;
@@ -119,6 +151,7 @@
 }
 
 .list {
+  min-height: 0;
   flex: 1;
   margin: 0;
   padding: 0;
@@ -212,14 +245,25 @@ footer.viewerBar {
   font: inherit;
 }
 
+.viewerBar .viewerDownload {
+  padding: 0 10px;
+}
+
 .viewerBar button:disabled {
   opacity: 0.42;
 }
 
+/* 미는 손가락은 화면이 받고(이전·다음·닫기), 두 손가락 확대는 브라우저가 한다. 키워 본
+   동안에는 한 손가락으로 사진 위를 움직일 수 있어야 한다. */
 .viewerBody {
   display: grid;
   min-height: 0;
   overflow: hidden;
+  touch-action: pinch-zoom;
+}
+
+.viewerBody[data-zoomed="true"] {
+  touch-action: auto;
 }
 
 .viewerBody img {
@@ -557,6 +601,17 @@ footer.viewerBar {
   font-size: 11px;
 }
 
+/* 원본 받기 — 흐리면 누를 수 있는 줄 모른다. */
+.rowDownload {
+  color: #10172b;
+  font-size: 17px;
+}
+
+.rowMenu {
+  color: #4b5063;
+  font-size: 14px;
+}
+
 .locButton:active {
   color: #10172b;
   background: #ffd27d;
@@ -801,6 +856,9 @@ footer.viewerBar {
 }
 
 .logoutButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 44px;
   min-height: 36px;
   flex: 0 0 auto;
@@ -812,4 +870,45 @@ footer.viewerBar {
   border-radius: 0;
   font: inherit;
   font-size: 12px;
+}
+
+/* 휴지통(#49) — 목록 위에 덮이는 전체 화면. */
+.trash {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: #10172b;
+}
+
+.trashItem {
+  display: flex;
+  min-height: 60px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: #1b1b2f;
+  border-bottom: 1px solid #d8c7a5;
+}
+
+.trashItem button {
+  min-width: 52px;
+  min-height: 44px;
+  flex: none;
+  padding: 0 8px;
+  color: #10172b;
+  background: #fff8e7;
+  border: 2px solid #10172b;
+  border-radius: 0;
+  font: inherit;
+  font-size: 12px;
+}
+
+.trashItem .trashPurge {
+  color: #a02533;
+}
+
+.trashItem button:disabled {
+  opacity: 0.5;
 }

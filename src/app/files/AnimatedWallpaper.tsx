@@ -48,6 +48,8 @@ export default function AnimatedWallpaper({
 
   useEffect(() => {
     const canvas = canvasRef.current!;
+    // 폰에서는 배경 자리가 감춰져 있다(deskWallpaper) — 그림을 받지도 그리지도 않는다.
+    if (!canvas.parentElement?.getClientRects().length) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     const gl = canvas.getContext("webgl", {
       alpha: true,

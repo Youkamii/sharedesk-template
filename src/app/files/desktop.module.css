@@ -46,10 +46,16 @@
   inset: 0;
   z-index: -2;
   background-color: #10172b;
-  background-image: url("/art/sharedesk-dusk.png");
+  background-image: url("/art/sharedesk-dusk.webp");
   background-position: center center;
   background-size: cover;
   image-rendering: pixelated;
+}
+
+/* 폰은 목록 화면이라 배경이 없다. 서버는 화면 폭을 몰라 데스크를 먼저 그려 보내므로,
+   그 사이에 배경 그림을 받지 않게 감춘다(#50). 기준은 MOBILE_LAYOUT_MAX_WIDTH와 같다. */
+@media (max-width: 719.98px) {
+  .deskWallpaper { display: none; }
 }
 
 .wallpaperMotion {
@@ -934,7 +940,8 @@
 
 .editorSave:disabled { opacity: 0.5; }
 
-.iconMore {
+.iconMore,
+.iconDownload {
   position: absolute;
   top: 1px;
   right: 1px;
@@ -950,8 +957,18 @@
   box-shadow: 2px 2px 0 #0a1020;
 }
 
+.iconDownload {
+  right: auto;
+  left: 1px;
+  color: #10172b;
+  background: #ffd27d;
+  border-color: #182446;
+}
+
 .desktopIcon:hover .iconMore,
-.desktopIcon:focus-within .iconMore {
+.desktopIcon:focus-within .iconMore,
+.desktopIcon:hover .iconDownload,
+.desktopIcon:focus-within .iconDownload {
   display: flex;
 }
 
@@ -1076,6 +1093,11 @@
   background: #ffd27d;
   border: 2px solid #1b1b2f;
   box-shadow: 2px 2px 0 rgb(8 12 28 / 55%);
+}
+
+/* 바탕화면에서는 오른쪽 아래 휴지통을 가리지 않는 자리에 둔다. */
+.rootCanvas > .layoutWarning {
+  right: 104px;
 }
 
 .dropActive {
@@ -1650,7 +1672,7 @@
 .folderSidePreviewHeader {
   display: grid;
   min-width: 0;
-  grid-template-columns: 20px minmax(0, 1fr) repeat(3, 28px);
+  grid-template-columns: 20px minmax(0, 1fr) repeat(4, 28px);
   align-items: center;
   gap: 4px;
   padding: 3px 4px;
@@ -1774,6 +1796,13 @@
 .resizeEdge[data-edge="se"] {
   width: 22px;
   height: 22px;
+}
+
+/* 아래 띠의 단추가 모서리 손잡이에 가리지 않게 비워 둔다. 채팅은 보내기 단추가 모서리까지 온다. */
+.folderWindow > .windowStatus { padding-right: 24px; }
+.chatWindow .resizeEdge[data-edge="se"] {
+  width: 12px;
+  height: 12px;
 }
 
 .resizeEdge[data-edge="se"]::before {
@@ -3071,6 +3100,7 @@ button.userName {
 
 /* 사이드바 칸 — 공개 폴더 입장(#10)과 데스크톱 위젯(#27)은 같은 구분선·줄 높이. */
 .sidebarPublic,
+.sidebarWallpapers,
 .sidebarWidget {
   display: grid;
   gap: 6px;
@@ -3079,8 +3109,57 @@ button.userName {
 }
 
 .sidebarPublic > strong,
+.sidebarWallpapers > strong,
 .sidebarWidget > strong {
   padding: 0 8px;
+}
+
+/* 내 배경(#53) — 이름은 고른 것만 제목 옆에, 나머지는 말풍선으로. */
+.sidebarWallpapers > strong {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sidebarWallpapers > strong > span {
+  overflow: hidden;
+  color: #6b6146;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebarWallpapers > div {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.sidebarWallpapers button {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  padding: 0;
+  background: #10172b center / cover;
+  border: 2px solid #1b1b2f;
+  cursor: pointer;
+}
+
+.sidebarWallpapers button[aria-pressed="true"] {
+  border-color: #ffd27d;
+  box-shadow: 0 0 0 2px #1b1b2f;
+}
+
+/* 움직이는 배경 — 영상 썸네일과 같은 재생 표시. */
+.sidebarWallpapers button[data-animated]::after {
+  content: "▶";
+  position: absolute;
+  bottom: 1px;
+  left: 1px;
+  padding: 1px 3px;
+  color: #fff4d2;
+  background: #10172b;
+  font-size: 7px;
+  line-height: 1.3;
 }
 
 .sidebarPublic > p,

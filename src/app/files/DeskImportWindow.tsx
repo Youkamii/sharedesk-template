@@ -14,6 +14,7 @@ import {
   isFolderExistsConflict,
   matchExistingFolder,
 } from "@/lib/client/folder-upload";
+import { useWindowFrame } from "./window-frame";
 import styles from "./desktop.module.css";
 
 type Props = {
@@ -54,6 +55,11 @@ export default function DeskImportWindow({
   onImported,
   onActivate,
 }: Props) {
+  const frame = useWindowFrame("import", {
+    minWidth: 340,
+    minHeight: 320,
+    maximized,
+  });
   const router = useRouter();
   const [link, setLink] = useState("");
   const [phase, setPhase] = useState<Phase>("input");
@@ -212,11 +218,14 @@ export default function DeskImportWindow({
   return (
     <section
       className={`${styles.folderWindow} ${styles.shareLinksWindow} ${active ? styles.activeWindow : ""} ${maximized ? styles.utilityMaximized : ""}`}
-      style={{ zIndex }}
+      style={{ zIndex, ...frame.style }}
       aria-label={t("다른 데스크에서 받기")}
       onPointerDown={onActivate}
     >
-      <header className={styles.windowTitlebar}>
+      <header
+        className={styles.windowTitlebar}
+        onPointerDown={frame.startMove}
+      >
         <strong>{t("다른 데스크에서 받기")}</strong>
         <span className={styles.windowControls}>
           <button type="button" aria-label={t("최소화")} onClick={onMinimize}>
@@ -323,6 +332,7 @@ export default function DeskImportWindow({
           )}
         </div>
       </div>
+      {frame.edges}
     </section>
   );
 }

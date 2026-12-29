@@ -68,6 +68,14 @@ export async function GET(req: NextRequest) {
         headers.set("Cache-Control", "private, no-store");
         headers.set("Content-Security-Policy", OFFICE_FALLBACK_CSP);
         headers.set("X-Frame-Options", "SAMEORIGIN");
+      } else if (
+        inlineType &&
+        !inlineType.startsWith("text/") &&
+        req.nextUrl.searchParams.get("v")
+      ) {
+        // 주소에 수정 시각이 있으면(previewUrl) 본 사진·영상·PDF를 다시 받지 않는다(#50).
+        // 글은 고쳐 쓰는 파일이라 늘 새로 읽는다.
+        headers.set("Cache-Control", "private, max-age=86400");
       }
       if (file.acceptRanges !== false) headers.set("Accept-Ranges", "bytes");
       const length = file.contentLength ?? file.size;

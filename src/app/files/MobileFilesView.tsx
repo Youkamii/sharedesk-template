@@ -38,10 +38,24 @@ import {
 import { createSerialQueue } from "@/lib/serial-queue";
 import { NOTICE_DURATION_MS } from "@/lib/client/use-auto-dismiss-notice";
 import { FOLDER_COLOR_IDS } from "@/lib/folder-color-ids";
+import {
+  downloadFileName,
+  downloadOriginal,
+  previewUrl,
+} from "@/lib/client/file-activation";
+import { batchMutationNotice } from "@/lib/client/batch-selection";
+import { type Crumb, useMobileScreen } from "@/lib/client/mobile-screen";
+import { runLimited } from "@/lib/client/run-limited";
+import {
+  formatVisitorDownloadStatus,
+  useVisitorDownloads,
+} from "@/lib/client/visitor-downloads";
 import { previewKindOf } from "@/lib/preview";
 import LogoutButton from "../LogoutButton";
 import EntryThumbnail from "./EntryThumbnail";
 import MobileImageViewer from "./MobileImageViewer";
+import MobileTrash from "./MobileTrash";
+import TrashCanIcon from "./TrashCanIcon";
 import styles from "./mobile.module.css";
 
 // 데스크탑과 같은 업로드 세션. drive 모드는 direct(브라우저 → 드라이브 직행),
@@ -59,13 +73,30 @@ type Props = {
   userEmail: string;
   rootId: string;
   allowUpload: boolean;
+  allowEdit: boolean;
   adminHref: string | null;
   // 손님은 스페이스 선택(/spaces)에 갈 수 없어 로그아웃만 보인다(#14).
   isGuest?: boolean;
 };
 
-// 들어온 폴더를 쌓아 두고 뒤로가기로 하나씩 벗긴다.
-type Crumb = { id: string; name: string };
+// 다른 사람이 올린 것이 저절로 보이게 다시 읽는 간격 — 데스크와 같다(#49).
+const LIST_POLL_MS = 30_000;
+// 다른 앱에 다녀왔을 때, 목록을 읽은 지 이만큼 지났으면 바로 다시 읽는다.
+const RETURN_REFRESH_MS = 5_000;
+// 다시 들어갈 때 바로 보여 주려고 기억해 두는 폴더 수.
+const REMEMBERED_FOLDERS = 60;
+// 여러 개를 옮기거나 지울 때 한 번에 보내는 수.
+const BATCH_CONCURRENCY = 4;
+
+function rowButtons(list: HTMLElement | null) {
+  return Array.from(
+    list?.querySelectorAll<HTMLButtonElement>("button[data-row-id]") ?? [],
+  );
+}
+
+function downloadPath(entryId: string): string {
+  return apiPath(`/api/drive/download?id=${encodeURIComponent(entryId)}`);
+}
 
 // 검색 결과 한 줄 — 서버 StorageSearchResult의 부분집합(#15 A-3).
 type SearchHit = {
@@ -90,17 +121,21 @@ export default function MobileFilesView({
   userEmail,
   rootId,
   allowUpload,
+  allowEdit,
   adminHref,
   isGuest = false,
 }: Props) {
   const router = useRouter();
-  const [trail, setTrail] = useState<Crumb[]>([]);
-  // 불러온 폴더를 함께 담아 둔다. "지금 폴더와 다르면 로딩"으로 파생시키면
-  // 효과 본문에서 동기 setState를 하지 않아도 된다.
-  const [loaded, setLoaded] = useState<{
+  // 어느 폴더에서 무엇을 열어 두었는지는 방문 기록이 정한다 — 뒤로가기가 하나씩 닫는다(#49).
+  const { screen, open, replace, back } = useMobileScreen();
+  const { trail, layer, search: searchMode } = screen;
+  // 본 폴더의 마지막 목록. 다시 들어가면 이것부터 보여 주고 뒤에서 최신으로 바꾼다(#50).
+  const [listings, setListings] = useState<ReadonlyMap<string, MobileEntry[]>>(
+    new Map(),
+  );
+  const [failure, setFailure] = useState<{
     folderId: string;
-    entries: MobileEntry[];
-    error: string | null;
+    message: string;
   } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [notice, setNotice] = useState<{ text: string; kind: "info" | "error" } | null>(
@@ -129,7 +164,6 @@ export default function MobileFilesView({
   // 카메라 직결(#15 A-2). 갤러리 저장을 거치지 않고 찍자마자 올린다.
   const cameraInputRef = useRef<HTMLInputElement>(null);
   // 전체 검색(#15 A-3). 서버(search.ts)는 완성돼 있고 화면만 얹는다.
-  const [searchMode, setSearchMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchState, setSearchState] = useState<
     | { status: "loading"; query: string }
@@ -165,11 +199,16 @@ export default function MobileFilesView({
     images: MobileEntry[];
     startId: string;
   } | null>(null);
+  // 사진 보기를 닫으면 마지막으로 본 사진의 줄로 돌아간다.
+  const lastViewedIdRef = useRef<string | null>(null);
+  // 여러 개 고르기(#49)
+  const [pickedIds, setPickedIds] = useState<readonly string[]>([]);
+  const downloads = useVisitorDownloads(downloadPath);
   const listRef = useRef<HTMLUListElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
   // 모바일 채팅(#15 A-6). 열려 있는 동안만 4초 폴링 — 닫으면 왕복 0.
-  const [chatOpen, setChatOpen] = useState(false);
+  const chatOpen = layer === "chat";
   const [chatMessages, setChatMessages] = useState<
     {
       id: string;
@@ -201,9 +240,15 @@ export default function MobileFilesView({
   const currentName =
     trail.length > 0 ? trail[trail.length - 1].name : t("공유 바탕화면");
 
-  const loading = loaded?.folderId !== currentId;
-  const entries = loading ? [] : (loaded?.entries ?? []);
-  const error = loading ? null : (loaded?.error ?? null);
+  const known = listings.get(currentId);
+  const error = failure?.folderId === currentId ? failure.message : null;
+  const loading = !known && !error;
+  const entries = known ?? [];
+  const selecting = layer === "select";
+  const picked = selecting
+    ? entries.filter((entry) => pickedIds.includes(entry.id))
+    : [];
+  const pickedFiles = picked.filter((entry) => !entry.isFolder);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
@@ -217,10 +262,13 @@ export default function MobileFilesView({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, []);
 
+  const loadedAtRef = useRef(0);
   useEffect(() => {
     // 늦게 도착한 옛 응답이 새 폴더를 덮지 않게 한다.
     let alive = true;
+    loadedAtRef.current = Date.now();
     void (async () => {
+      let gone = false;
       try {
         const response = await fetch(
           apiPath(`/api/drive/list?folderId=${encodeURIComponent(currentId)}`),
@@ -231,20 +279,34 @@ export default function MobileFilesView({
           router.replace("/");
           return;
         }
+        gone = response.status === 404;
         if (!response.ok) throw new Error("list");
         const body = (await response.json()) as { entries: MobileEntry[] };
         if (!alive) return;
-        setLoaded({
-          folderId: currentId,
-          entries: sortEntries(body.entries ?? []),
-          error: null,
+        setFailure(null);
+        setListings((current) => {
+          const next = new Map(current);
+          // 지웠다 넣어 최근에 본 폴더가 뒤로 가게 한다.
+          next.delete(currentId);
+          next.set(currentId, sortEntries(body.entries ?? []));
+          for (const folderId of next.keys()) {
+            if (next.size <= REMEMBERED_FOLDERS) break;
+            next.delete(folderId);
+          }
+          return next;
         });
       } catch {
         if (!alive) return;
-        setLoaded({
+        setListings((current) => {
+          // 잠깐 끊긴 것이면 보던 목록을 그대로 둔다. 폴더가 사라졌으면 치운다.
+          if (!gone || !current.has(currentId)) return current;
+          const next = new Map(current);
+          next.delete(currentId);
+          return next;
+        });
+        setFailure({
           folderId: currentId,
-          entries: [],
-          error: t("목록을 불러오지 못했습니다"),
+          message: t("목록을 불러오지 못했습니다"),
         });
       }
     })();
@@ -252,6 +314,42 @@ export default function MobileFilesView({
       alive = false;
     };
   }, [currentId, reloadKey, router, t]);
+
+  // 다른 사람이 올리거나 지운 것이 저절로 보이게 한다(#49). 가려져 있으면 쉬고, 돌아오면 바로 읽는다.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) reload();
+    }, LIST_POLL_MS);
+    const onVisibilityChange = () => {
+      if (
+        !document.hidden &&
+        Date.now() - loadedAtRef.current > RETURN_REFRESH_MS
+      ) {
+        reload();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    // 끊겼다 다시 이어지면 30초를 기다리지 않는다.
+    window.addEventListener("online", reload);
+    return () => {
+      window.removeEventListener("online", reload);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [reload]);
+
+  const wasViewingRef = useRef(false);
+  useEffect(() => {
+    const viewing = layer === "viewer";
+    if (wasViewingRef.current && !viewing) {
+      const row = rowButtons(listRef.current).find(
+        (button) => button.dataset.rowId === lastViewedIdRef.current,
+      );
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    }
+    wasViewingRef.current = viewing;
+  }, [layer]);
 
   useEffect(() => {
     // 오류는 저절로 사라지지 않는다 — 폰에서는 화면을 안 보고 있는 사이에
@@ -266,44 +364,38 @@ export default function MobileFilesView({
 
   function openEntry(entry: MobileEntry, siblings: MobileEntry[]) {
     if (entry.isFolder) {
-      setTrail((current) => [...current, { id: entry.id, name: entry.name }]);
+      open({
+        trail: [...trail, { id: entry.id, name: entry.name }],
+        fromParent: true,
+      });
       return;
     }
     if (previewKindOf(entry) === "image") {
-      window.history.pushState(null, "");
+      lastViewedIdRef.current = entry.id;
       setViewer({
         images: siblings.filter((item) => previewKindOf(item) === "image"),
         startId: entry.id,
       });
+      open({ layer: "viewer" });
       return;
     }
     // 나머지는 창을 띄우는 대신 브라우저에 맡긴다 — PDF는 바로 열리고 그 밖은 내려받는다.
-    window.open(
-      apiPath(`/api/drive/download?id=${encodeURIComponent(entry.id)}&disposition=inline`),
-      "_blank",
-      "noopener,noreferrer",
-    );
+    window.open(previewUrl(entry), "_blank", "noopener,noreferrer");
   }
 
-  function closeViewer(lastId: string) {
-    setViewer(null);
-    const row = rowButtons().find((button) => button.dataset.rowId === lastId);
-    row?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "nearest" });
-  }
-
-  function rowButtons() {
-    return Array.from(
-      listRef.current?.querySelectorAll<HTMLButtonElement>(
-        "button[data-row-id]",
-      ) ?? [],
-    );
+  // 원본을 묻지 않고 바로 받는다(#48).
+  function download(entry: MobileEntry) {
+    downloadOriginal(entry);
+    setNotice({
+      text: t("‘{name}’ 내려받기를 시작했습니다", { name: entry.name }),
+      kind: "info",
+    });
   }
 
   // 목록에서 위아래 키로 줄을 옮긴다. 여는 것은 버튼의 Enter가 한다.
   function moveRowFocus(event: ReactKeyboardEvent<HTMLUListElement>) {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    const rows = rowButtons();
+    const rows = rowButtons(listRef.current);
     const current = rows.findIndex((row) =>
       row.parentElement?.contains(document.activeElement),
     );
@@ -312,8 +404,10 @@ export default function MobileFilesView({
     rows[current + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
   }
 
+  // 상위 폴더에서 들어왔으면 되감고, 검색으로 건너왔으면 상위 폴더를 새로 연다.
   function goUp() {
-    setTrail((current) => current.slice(0, -1));
+    if (screen.fromParent) back();
+    else open({ trail: trail.slice(0, -1) });
   }
 
   // 검색은 제출 시 1회 — 폰에서 타이핑마다 전체 트리를 훑게 하면 서버의
@@ -352,17 +446,16 @@ export default function MobileFilesView({
     }
   }
 
-  function closeSearch() {
+  function openSearch() {
     searchSeqRef.current += 1;
-    setSearchMode(false);
     setSearchQuery("");
     setSearchState(null);
+    open({ search: true });
   }
 
   // 서버 breadcrumbs의 첫 칸은 루트(ShareDesk)다 — trail은 루트를 뺀다.
   function goToCrumbs(crumbs: Crumb[]) {
-    setTrail(crumbs.slice(1));
-    closeSearch();
+    replace({ trail: crumbs.slice(1), search: false, fromParent: false });
   }
 
   async function mobileJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -393,6 +486,7 @@ export default function MobileFilesView({
         longPressTimerRef.current = null;
       }
     };
+    if (selecting) return {};
     return {
       onPointerDown: () => {
         suppressClickRef.current = false;
@@ -400,7 +494,7 @@ export default function MobileFilesView({
         longPressTimerRef.current = window.setTimeout(() => {
           longPressTimerRef.current = null;
           suppressClickRef.current = true;
-          setSheet({ entry, moveUpTo });
+          openSheet(entry, moveUpTo);
         }, 500);
       },
       onPointerUp: cancel,
@@ -409,9 +503,11 @@ export default function MobileFilesView({
       onPointerCancel: cancel,
       onContextMenu: (event: { preventDefault(): void }) => {
         event.preventDefault();
+        // 안드로이드는 길게 누르면 타이머와 이 이벤트가 둘 다 온다 — 한 번만 연다.
+        if (suppressClickRef.current) return;
         cancel();
         suppressClickRef.current = true;
-        setSheet({ entry, moveUpTo });
+        openSheet(entry, moveUpTo);
       },
     };
   }
@@ -422,9 +518,65 @@ export default function MobileFilesView({
     return true;
   }
 
-  function closeSheet() {
-    setSheet(null);
+  function openSheet(entry: MobileEntry, moveUpTo: string | null) {
+    setNotice(null);
     setSheetInfo(null);
+    setSheet({ entry, moveUpTo });
+    open({ layer: "sheet" });
+  }
+
+  function togglePicked(entry: MobileEntry) {
+    setPickedIds((current) =>
+      current.includes(entry.id)
+        ? current.filter((id) => id !== entry.id)
+        : [...current, entry.id],
+    );
+  }
+
+  function downloadPicked() {
+    if (pickedFiles.length === 1) {
+      download(pickedFiles[0]);
+    } else {
+      downloads.enqueue(
+        pickedFiles.map((entry) => ({
+          id: entry.id,
+          name: downloadFileName(entry),
+          size: entry.size,
+        })),
+      );
+    }
+    back();
+  }
+
+  // 고른 것 전부를 옮기거나 지운다. 실패한 것이 있으면 몇 개인지 알린다.
+  function changePicked(
+    action: "move" | "trash",
+    work: (entry: MobileEntry) => Promise<unknown>,
+  ) {
+    const targets = picked;
+    void sheetRun(async () => {
+      const results = await runLimited(targets, BATCH_CONCURRENCY, (entry) =>
+        work(entry).then(
+          () => true,
+          () => false,
+        ),
+      );
+      const succeeded = results.filter(Boolean).length;
+      back();
+      setNotice({
+        text: batchMutationNotice(action, targets.length, succeeded, true, t),
+        kind: succeeded === targets.length ? "info" : "error",
+      });
+      reload();
+    });
+  }
+
+  function trashPicked() {
+    const question = t("선택한 {count}개를 삭제할까요?", {
+      count: picked.length,
+    });
+    if (!window.confirm(question)) return;
+    changePicked("trash", (entry) => trashOne(entry));
   }
 
   async function sheetRun(work: () => Promise<void>) {
@@ -457,21 +609,25 @@ export default function MobileFilesView({
           expectedVersion: entry.version,
         }),
       });
-      closeSheet();
+      back();
       setNotice({ text: t("이름을 바꿨습니다"), kind: "info" });
       reload();
+    });
+  }
+
+  function trashOne(entry: MobileEntry) {
+    return mobileJson("/api/drive/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: entry.id }),
     });
   }
 
   function sheetTrash(entry: MobileEntry) {
     if (!window.confirm(`${entry.name} — ${t("휴지통에 넣을까요?")}`)) return;
     void sheetRun(async () => {
-      await mobileJson("/api/drive/delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: entry.id }),
-      });
-      closeSheet();
+      await trashOne(entry);
+      back();
       setNotice({
         text: t("‘{name}’을 휴지통에 넣었습니다", { name: entry.name }),
         kind: "info",
@@ -483,18 +639,22 @@ export default function MobileFilesView({
   // 이동은 폴더 픽커 대신 "상위 폴더로"만 — 폰에서 가장 흔한 정리 동선이고
   // 목록 응답의 version(낙관적 잠금)만으로 끝난다. 목적지는 시트를 열 때
   // 항목의 문맥(목록=trail, 검색=breadcrumbs)에서 이미 계산돼 있다.
+  function moveOne(entry: MobileEntry, targetFolderId: string) {
+    return mobileJson("/api/drive/move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: entry.id,
+        targetFolderId,
+        expectedVersion: entry.version,
+      }),
+    });
+  }
+
   function sheetMoveUp(entry: MobileEntry, targetFolderId: string) {
     void sheetRun(async () => {
-      await mobileJson("/api/drive/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: entry.id,
-          targetFolderId,
-          expectedVersion: entry.version,
-        }),
-      });
-      closeSheet();
+      await moveOne(entry, targetFolderId);
+      back();
       setNotice({ text: t("상위 폴더로 옮겼습니다"), kind: "info" });
       reload();
       // 검색 결과가 떠 있으면 그 목록도 낡았다 — 같은 검색어로 갱신.
@@ -514,7 +674,7 @@ export default function MobileFilesView({
       );
       if (!body.link?.linkId) throw new Error(t("공유 링크를 만들지 못했습니다"));
       const url = shareUrl(body.link.linkId);
-      closeSheet();
+      back();
       try {
         await navigator.clipboard.writeText(url);
         setNotice({
@@ -534,7 +694,7 @@ export default function MobileFilesView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: entry.id, color }),
       });
-      closeSheet();
+      back();
       reload();
     });
   }
@@ -912,12 +1072,42 @@ export default function MobileFilesView({
   return (
     <main className={styles.screen}>
       <header className={styles.bar}>
-        {searchMode ? (
+        {selecting ? (
           <>
             <button
               type="button"
               className={styles.backButton}
-              onClick={closeSearch}
+              onClick={back}
+              aria-label={t("고르기 끝내기")}
+            >
+              ✕
+            </button>
+            <strong className={styles.title}>
+              {t("{count}개 선택", { count: picked.length })}
+            </strong>
+            <button
+              type="button"
+              className={styles.logoutButton}
+              aria-pressed={
+                entries.length > 0 && picked.length === entries.length
+              }
+              onClick={() =>
+                setPickedIds(
+                  picked.length === entries.length
+                    ? []
+                    : entries.map((entry) => entry.id),
+                )
+              }
+            >
+              {t("모두")}
+            </button>
+          </>
+        ) : searchMode ? (
+          <>
+            <button
+              type="button"
+              className={styles.backButton}
+              onClick={back}
               aria-label={t("검색 닫기")}
             >
               ✕
@@ -963,7 +1153,7 @@ export default function MobileFilesView({
             <button
               type="button"
               className={styles.searchToggle}
-              onClick={() => setSearchMode(true)}
+              onClick={openSearch}
               aria-label={t("전체 파일 검색")}
             >
               ⌕
@@ -974,7 +1164,7 @@ export default function MobileFilesView({
               <button
                 type="button"
                 className={styles.chatToggle}
-                onClick={() => setChatOpen(true)}
+                onClick={() => open({ layer: "chat" })}
                 aria-label={t("채팅")}
               >
                 ✉
@@ -1001,7 +1191,8 @@ export default function MobileFilesView({
 
       {notice && (
         <p
-          className={notice.kind === "error" ? styles.error : styles.notice}
+          className={styles.snack}
+          data-kind={notice.kind}
           role={notice.kind === "error" ? "alert" : "status"}
           onClick={() => setNotice(null)}
         >
@@ -1013,9 +1204,14 @@ export default function MobileFilesView({
           )}
         </p>
       )}
-      {error && (
+      {error && !known && (
         <p className={styles.error} role="alert">
           {error}
+        </p>
+      )}
+      {error && known && !notice && (
+        <p className={styles.snack} data-kind="stale" role="status">
+          {t("연결이 끊겨 마지막으로 본 목록입니다")}
         </p>
       )}
 
@@ -1063,7 +1259,7 @@ export default function MobileFilesView({
       )}
 
       <ul className={styles.list} ref={listRef} onKeyDown={moveRowFocus}>
-        {searchState ? (
+        {searchMode && searchState ? (
           searchState.status === "loading" ? (
             <li className={styles.empty} role="status">
               {t("찾는 중")}
@@ -1116,6 +1312,18 @@ export default function MobileFilesView({
                       <span className={styles.rowMeta}>{hit.path}</span>
                     </span>
                   </button>
+                  {!hit.entry.isFolder && (
+                    <button
+                      type="button"
+                      className={`${styles.locButton} ${styles.rowDownload}`}
+                      aria-label={t("{name} 원본 내려받기", {
+                        name: hit.entry.name,
+                      })}
+                      onClick={() => download(hit.entry)}
+                    >
+                      ↓
+                    </button>
+                  )}
                   {/* 파일을 열지 않고 담긴 폴더로 가는 두 번째 손잡이. */}
                   <button
                     type="button"
@@ -1137,17 +1345,31 @@ export default function MobileFilesView({
           <li className={styles.empty}>{t("이 폴더는 비어 있습니다.")}</li>
         ) : (
           entries.map((entry) => (
-            <li key={entry.id}>
+            <li key={entry.id} className={styles.resultItem}>
               <button
                 type="button"
-                className={styles.row}
+                className={`${styles.row} ${
+                  picked.includes(entry) ? styles.rowPicked : ""
+                }`}
                 data-row-id={entry.id}
+                aria-pressed={selecting ? picked.includes(entry) : undefined}
                 {...longPressProps(entry, listMoveUpTo)}
                 onClick={() => {
+                  if (selecting) {
+                    togglePicked(entry);
+                    return;
+                  }
                   if (consumeLongPress()) return;
                   openEntry(entry, entries);
                 }}
               >
+                {selecting && (
+                  <span
+                    className={styles.rowCheck}
+                    data-checked={picked.includes(entry)}
+                    aria-hidden="true"
+                  />
+                )}
                 <span className={styles.rowIcon} aria-hidden="true">
                   <EntryThumbnail entry={entry} size={28} />
                 </span>
@@ -1159,23 +1381,82 @@ export default function MobileFilesView({
                     </span>
                   )}
                 </span>
-                {entry.isFolder && (
+                {entry.isFolder && !selecting && (
                   <span className={styles.rowChevron} aria-hidden="true">
                     ▶
                   </span>
                 )}
               </button>
+              {/* 원본 받기와 메뉴는 길게 누르지 않아도 바로 누를 수 있게 내놓는다(#48·#49). */}
+              {!selecting && !entry.isFolder && (
+                <button
+                  type="button"
+                  className={`${styles.locButton} ${styles.rowDownload}`}
+                  aria-label={t("{name} 원본 내려받기", { name: entry.name })}
+                  onClick={() => download(entry)}
+                >
+                  ↓
+                </button>
+              )}
+              {!selecting && (
+                <button
+                  type="button"
+                  className={`${styles.locButton} ${styles.rowMenu}`}
+                  aria-label={t("{name} 메뉴", { name: entry.name })}
+                  onClick={() => openSheet(entry, listMoveUpTo)}
+                >
+                  ···
+                </button>
+              )}
             </li>
           ))
         )}
+        {allowEdit &&
+          trail.length === 0 &&
+          !loading &&
+          !selecting &&
+          !(searchMode && searchState) && (
+            <li>
+              <button
+                type="button"
+                className={styles.row}
+                data-row-id="trash"
+                onClick={() => open({ layer: "trash" })}
+              >
+                <span className={styles.rowIcon} aria-hidden="true">
+                  <TrashCanIcon />
+                </span>
+                <span className={styles.rowText}>
+                  <span className={styles.rowName}>{t("휴지통")}</span>
+                </span>
+                <span className={styles.rowChevron} aria-hidden="true">
+                  ▶
+                </span>
+              </button>
+            </li>
+          )}
       </ul>
 
-      {viewer && (
+      {layer === "viewer" && viewer && (
         <MobileImageViewer
           images={viewer.images}
           startId={viewer.startId}
           t={t}
-          onClose={closeViewer}
+          onShow={(id) => {
+            lastViewedIdRef.current = id;
+          }}
+          onDownload={download}
+          onClose={back}
+        />
+      )}
+
+      {layer === "trash" && (
+        <MobileTrash
+          t={t}
+          request={mobileJson}
+          onClose={back}
+          onRestored={reload}
+          onNotice={(text, kind) => setNotice({ text, kind })}
         />
       )}
 
@@ -1183,7 +1464,7 @@ export default function MobileFilesView({
         <div
           className={styles.sheetBackdrop}
           role="presentation"
-          onClick={() => setChatOpen(false)}
+          onClick={back}
         >
           <div
             className={styles.chatSheet}
@@ -1196,7 +1477,7 @@ export default function MobileFilesView({
               <button
                 type="button"
                 aria-label={t("닫기")}
-                onClick={() => setChatOpen(false)}
+                onClick={back}
               >
                 ✕
               </button>
@@ -1244,11 +1525,11 @@ export default function MobileFilesView({
         </div>
       )}
 
-      {sheet && (
+      {layer === "sheet" && sheet && (
         <div
           className={styles.sheetBackdrop}
           role="presentation"
-          onClick={closeSheet}
+          onClick={back}
         >
           <div
             className={styles.sheet}
@@ -1290,14 +1571,39 @@ export default function MobileFilesView({
               </dl>
             ) : (
               <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => sheetRename(sheet.entry)}
-                >
-                  {t("이름 바꾸기")}
-                </button>
-                {sheet.moveUpTo && sheet.entry.version && (
+                {!sheet.entry.isFolder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      download(sheet.entry);
+                      back();
+                    }}
+                  >
+                    {t("원본 내려받기")}
+                  </button>
+                )}
+                {!searchMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickedIds([sheet.entry.id]);
+                      replace({ layer: "select" });
+                    }}
+                  >
+                    {t("여러 개 고르기")}
+                  </button>
+                )}
+                {/* 권한이 없으면 눌러도 거부되는 것은 아예 보이지 않는다(#49). */}
+                {allowEdit && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => sheetRename(sheet.entry)}
+                  >
+                    {t("이름 바꾸기")}
+                  </button>
+                )}
+                {allowEdit && sheet.moveUpTo && sheet.entry.version && (
                   <button
                     type="button"
                     disabled={busy}
@@ -1306,7 +1612,7 @@ export default function MobileFilesView({
                     {t("상위 폴더로 이동")}
                   </button>
                 )}
-                {!sheet.entry.isFolder && (
+                {allowEdit && !sheet.entry.isFolder && (
                   <button
                     type="button"
                     disabled={busy}
@@ -1351,17 +1657,19 @@ export default function MobileFilesView({
                     ))}
                   </div>
                 )}
-                <button
-                  type="button"
-                  className={styles.sheetDanger}
-                  disabled={busy}
-                  onClick={() => sheetTrash(sheet.entry)}
-                >
-                  {t("휴지통에 넣기")}
-                </button>
+                {allowEdit && (
+                  <button
+                    type="button"
+                    className={styles.sheetDanger}
+                    disabled={busy}
+                    onClick={() => sheetTrash(sheet.entry)}
+                  >
+                    {t("휴지통에 넣기")}
+                  </button>
+                )}
               </>
             )}
-            <button type="button" onClick={closeSheet}>
+            <button type="button" onClick={back}>
               {t("닫기")}
             </button>
           </div>
@@ -1383,7 +1691,45 @@ export default function MobileFilesView({
         </div>
       )}
 
-      {allowUpload && (
+      {downloads.summary.total > 0 && (
+        <div className={styles.uploadProgress} role="status">
+          {formatVisitorDownloadStatus(downloads.summary, t)}
+        </div>
+      )}
+
+      {selecting && (
+        <nav className={styles.dock} aria-label={t("고른 것에 할 일")}>
+          <button
+            type="button"
+            disabled={busy || pickedFiles.length === 0}
+            onClick={downloadPicked}
+          >
+            {t("다운로드")}
+          </button>
+          {allowEdit && listMoveUpTo && (
+            <button
+              type="button"
+              disabled={busy || picked.length === 0}
+              onClick={() =>
+                changePicked("move", (entry) => moveOne(entry, listMoveUpTo))
+              }
+            >
+              {t("상위 폴더로")}
+            </button>
+          )}
+          {allowEdit && (
+            <button
+              type="button"
+              disabled={busy || picked.length === 0}
+              onClick={trashPicked}
+            >
+              {t("휴지통")}
+            </button>
+          )}
+        </nav>
+      )}
+
+      {allowUpload && !selecting && (
         <nav className={styles.dock}>
           <button
             type="button"

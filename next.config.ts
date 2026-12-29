@@ -10,6 +10,16 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // 배경 그림은 이름이 곧 내용이다(src/lib/wallpapers.ts) — 들어올 때마다 묻지 않는다.
+        source: "/art/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=2592000, stale-while-revalidate=31536000",
+          },
+        ],
+      },
+      {
         source: "/public/share/:linkId",
         headers: [
           {

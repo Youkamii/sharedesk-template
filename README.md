@@ -72,7 +72,7 @@ Only the host's account is connected to Google Drive. Participants sign in with 
 - **People** — see who is online, chat from the bottom-right button (it flashes and counts unread messages while minimized), and choose the nickname others see.
 - **Roles** — admins are set with `ADMIN_EMAILS`; everyone else is Can edit, Can upload or View only, changed per person on the admin screen.
 - **Admin screen** — invitation codes (single-use, or unlimited until they expire), users and their signed-in devices, an activity log, public folders, desk language, storage limits with a retro disk-style donut, wallpaper and updates.
-- **On a phone** — a narrow screen turns the desk into a simple list where you can upload, take a photo or make a folder.
+- **On a phone** — a narrow screen turns the desk into a simple list where you can upload, take a photo or make a folder, swipe through photos, save an original in one tap, and restore things from the trash.
 
 <br />
 
@@ -95,7 +95,7 @@ Open the `«` handle on the right edge of the desk. The sidebar holds links, rec
 
 ## Wallpapers
 
-Everyone picks a wallpaper for their own screen; the choice is saved in that browser.
+Everyone picks a wallpaper for their own screen from the sidebar; the choice is saved in that browser. There are ten, and five of them move: waves, rain, snow, an aurora and fireflies.
 
 | Dusk | Deep Night |
 | :---: | :---: |

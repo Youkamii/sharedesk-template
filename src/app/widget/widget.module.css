@@ -34,7 +34,7 @@
   inset: 0;
   z-index: -1;
   background-color: var(--night);
-  background-image: url("/art/sharedesk-dusk.png");
+  background-image: url("/art/sharedesk-dusk.webp");
   background-position: center bottom;
   background-size: cover;
   image-rendering: pixelated;

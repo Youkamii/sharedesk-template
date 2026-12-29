@@ -6,6 +6,11 @@ import {
   uiScaleForViewport,
 } from "../src/app/files/ui-scale";
 import {
+  readMobileScreen,
+  reopenedScreen,
+} from "../src/lib/client/mobile-screen";
+import { swipeAction } from "../src/lib/client/swipe";
+import {
   formatSize,
   sortEntries,
   type MobileEntry,
@@ -318,7 +323,7 @@ test("롱프레스 시트로 폰에서 파일을 정리한다 (#15 A-1)", async 
   );
   assert.match(renameBlock, /expectedVersion: entry\.version/);
   const moveBlock = source.slice(
-    source.indexOf("function sheetMoveUp"),
+    source.indexOf("function moveOne"),
     source.indexOf("function sheetQuickLink"),
   );
   assert.match(moveBlock, /expectedVersion: entry\.version/);
@@ -342,7 +347,7 @@ test("모바일 채팅은 열려 있을 때만 폴링하고 손님에겐 없다 
   );
 
   // 손님(키 입장)은 서버가 403 — 버튼째 감춘다.
-  assert.match(source, /\{!isGuest && \([\s\S]{0,400}?setChatOpen\(true\)/);
+  assert.match(source, /\{!isGuest && \([\s\S]{0,400}?open\(\{ layer: "chat" \}\)/);
   // 열려 있는 동안만 4초 증분 폴링(after 커서), 닫으면 인터벌 해제.
   assert.match(source, /if \(!chatOpen\) return;/);
   assert.match(source, /window\.setInterval\(\(\) => void loadChat\(false\), 4_000\)/);
@@ -369,10 +374,57 @@ test("폰에서 사진은 전체 화면으로 열고 방향키로 넘긴다 (#44
     readFile(new URL("../src/app/files/MobileFilesView.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/app/files/MobileImageViewer.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(mobile, /previewKindOf\(entry\) === "image"[\s\S]*?history\.pushState[\s\S]*?setViewer\(/);
+  assert.match(mobile, /previewKindOf\(entry\) === "image"[\s\S]*?setViewer\([\s\S]*?open\(\{ layer: "viewer" \}\)/);
   assert.match(mobile, /onKeyDown=\{moveRowFocus\}/);
   assert.match(viewer, /"ArrowLeft" \|\| event\.key === "ArrowUp"\) move\(-1\)/);
   assert.match(viewer, /"ArrowRight" \|\| event\.key === "ArrowDown"\) move\(1\)/);
-  assert.match(viewer, /addEventListener\("popstate"/);
   assert.match(viewer, /<SidePreviewImage/);
+});
+
+test("폰의 뒤로가기 기록은 우리 것만 믿고, 새로고침하면 보던 폴더만 되살린다 (#49)", () => {
+  const home = { trail: [], fromParent: false, search: false, layer: null };
+  // 기록이 없거나(처음 들어온 화면) 모르는 모양이면 최상위다.
+  assert.deepEqual(readMobileScreen(null), home);
+  assert.deepEqual(readMobileScreen({ __NA: true }), home);
+  assert.deepEqual(readMobileScreen({ sharedeskScreen: { trail: "x" } }), home);
+  assert.deepEqual(readMobileScreen({ sharedeskScreen: { trail: [{ id: 1 }] } }), home);
+
+  const deep = {
+    trail: [{ id: "a", name: "여행" }],
+    fromParent: true,
+    search: true,
+    layer: "viewer" as const,
+  };
+  const read = readMobileScreen({ __NA: true, sharedeskScreen: deep });
+  assert.deepEqual(read, deep);
+  assert.deepEqual(reopenedScreen(read), { ...deep, search: false, layer: null });
+});
+
+test("사진은 옆으로 밀면 넘어가고 아래로 밀면 닫히며, 스치면 그대로다 (#49)", () => {
+  assert.equal(swipeAction(-120, 10, 390), "next");
+  assert.equal(swipeAction(120, -10, 390), "previous");
+  assert.equal(swipeAction(20, 150, 390), "close");
+  assert.equal(swipeAction(-40, 5, 390), null);
+  assert.equal(swipeAction(10, 60, 390), null);
+  assert.equal(swipeAction(10, -200, 390), null);
+});
+
+test("폰은 권한이 없는 메뉴를 숨기고, 저절로 새로 읽고, 여러 개를 다룬다 (#49)", async () => {
+  const [mobile, desktop, trash] = await Promise.all(
+    ["MobileFilesView.tsx", "FilesView.tsx", "MobileTrash.tsx"].map((file) =>
+      readFile(new URL(`../src/app/files/${file}`, import.meta.url), "utf8"),
+    ),
+  );
+  assert.match(desktop, /<MobileFilesView[\s\S]{0,240}allowEdit=\{allowEdit\}/);
+  for (const action of ["sheetRename", "sheetQuickLink", "sheetTrash"]) {
+    assert.match(
+      mobile,
+      new RegExp(`\\{allowEdit && [\\s\\S]{0,260}?onClick=\\{\\(\\) => ${action}\\(sheet\\.entry\\)\\}`),
+      `${action}는 편집 권한이 있어야 보인다`,
+    );
+  }
+  assert.match(mobile, /if \(!document\.hidden\) reload\(\);/);
+  assert.match(mobile, /runLimited\(targets, BATCH_CONCURRENCY/);
+  assert.match(mobile, /\{allowEdit &&\s*trail\.length === 0/);
+  assert.match(trash, /action === "purge" &&\s*!window\.confirm\(/);
 });

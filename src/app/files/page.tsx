@@ -13,6 +13,7 @@ import { SPACE_HEADER } from "@/lib/space-slug";
 import { getSpace } from "@/lib/spaces";
 import { findUserById, getDeskSettingsOrDefault } from "@/lib/users";
 import { isOwnerRegistryConfigured } from "@/lib/owner-registry";
+import { WALLPAPER_COOKIE } from "@/lib/wallpapers";
 import { isWidgetCookieStore } from "@/lib/widget-mode";
 import WidgetView from "../widget/WidgetView";
 import FilesView from "./FilesView";
@@ -78,6 +79,7 @@ export default async function FilesPage() {
     <FilesView
       spaceSlug={space?.slug ?? null}
       initialFolderColors={folderColors}
+      initialWallpaperId={cookieStore.get(WALLPAPER_COOKIE)?.value ?? null}
       publicFolderIds={publicFolderIds}
       initialNickname={baseUser?.nickname ?? null}
       userName={session.name}

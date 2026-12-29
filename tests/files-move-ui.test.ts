@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { errorMessage, isPassingFailure } from "../src/lib/client/errors";
 import {
   classifyMoveFailure,
   confirmedMoveEntries,
@@ -200,7 +201,16 @@ test("TXT 초안은 저장 완료 전 전환과 창 이탈·로그아웃·상위
   );
   assert.match(
     source,
-    /dialog\.kind === "delete" \|\| dialog\.entry\.isFolder[\s\S]*?!confirmPreviewLifecycleChange\(dialog\.entry\)/,
+    /dialog\.kind === "rename" &&\s*dialog\.entry\.isFolder &&\s*!confirmPreviewLifecycleChange\(dialog\.entry\)/,
+  );
+  // 지우기는 창을 닫고 항목마다 이 확인을 거치는 trashDraggedEntry로 간다(#51).
+  assert.match(
+    source,
+    /function trashFromDialog\([\s\S]*?trashDraggedEntry\(scopeId, entries\[0\]\)[\s\S]*?trashDraggedEntries\(scopeId, entries\)/,
+  );
+  assert.match(
+    source,
+    /async function trashDraggedEntry\([\s\S]*?if \(\s*!confirmPreviewLifecycleChange\(entry\)\s*\) \{\s*return false;/,
   );
   assert.match(
     source,
@@ -635,11 +645,15 @@ test("휴지통은 우측 하단 아이콘으로 열고 열린 뒤 작업 표시
   assert.doesNotMatch(source.slice(taskbarStart, taskbarEnd), /onClick=\{openTrash\}/);
   assert.match(source.slice(taskbarStart, taskbarEnd), /onClick=\{focusTrashWindow\}/);
   assert.match(source, /aria-label=\{t\("휴지통 열기"\)\}/);
-  assert.match(source, /function TrashCanIcon\(\)/);
-  assert.match(source, /shapeRendering="crispEdges"/);
-  assert.match(source, /viewBox="0 0 32 36"/);
+  const icon = await readFile(
+    new URL("../src/app/files/TrashCanIcon.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(icon, /function TrashCanIcon\(\)/);
+  assert.match(icon, /shapeRendering="crispEdges"/);
+  assert.match(icon, /viewBox="0 0 32 36"/);
   assert.ok(
-    (source.match(/<path /g) ?? []).length >= 10,
+    (icon.match(/<path /g) ?? []).length >= 10,
     "휴지통 아이콘은 뚜껑, 손잡이, 몸통과 세로 홈을 구분해 그려야 합니다.",
   );
   assert.match(launcherStyle, /position: fixed;/);
@@ -1482,7 +1496,7 @@ test("역할 권한(#80): 업로드·수정 UI는 allowUpload/allowEdit로 숨�
     /if \(dialog\.kind === "create" \? !allowUpload : !allowEdit\) return;/,
   );
   assert.match(source, /allowEdit && event\.key === "F2"/);
-  assert.match(source, /allowEdit && event\.key === "Delete"/);
+  assert.match(source, /allowEdit &&\s*\(event\.key === "Delete"/);
   assert.match(source, /moveTarget = allowEdit\s*\? findMoveTarget\(/);
   assert.match(
     source,
@@ -1519,10 +1533,10 @@ test("역할 권한(#80): 업로드·수정 UI는 allowUpload/allowEdit로 숨�
     source,
     /\{isAdmin && \(\s*<MenuButton\s*onClick=\{\(\) => openShareDialog\(contextMenu\.entry!\)\}/,
   );
-  // 배경 선택 UI는 관리자 설정으로 옮겼다 — 파일 화면에는 적용만 남는다.
-  assert.doesNotMatch(source, /function selectWallpaper\(/);
+  // 배경은 관리자 설정과 데스크 서랍 두 곳에서 고른다(#53) — 작업표시줄·우클릭에는 두지 않는다.
   assert.doesNotMatch(source, /배경 — \{name\}/);
-  assert.match(source, /WALLPAPERS\.find\(\(w\) => w\.id === wallpaperId\)/);
+  assert.match(source, /className=\{styles\.sidebarWallpapers\}/);
+  assert.match(source, /onClick=\{\(\) => chooseWallpaper\(choice\.id\)\}/);
 });
 
 test("자동 업데이트가 켜지면 수동 업데이트 버튼이 숨고 설정이 내용을 대신 보여 준다", async () => {
@@ -1817,4 +1831,93 @@ test("폴더 드롭은 기존 파일 업로드 경로를 그대로 남긴다", a
   // 파일 진행 UI는 고른 파일을 올릴 때와 같은 묶음 업로드를 쓴다(#42).
   assert.match(source, /const fileFailures = await uploadMany\(ready\);/);
   assert.match(source, /const failed = await uploadMany\(list\.map\(/);
+});
+
+test("여러 개를 고르면 지우기와 상위 폴더로 옮기기가 고른 것 전부에 적용된다 (#51)", async () => {
+  const source = await readFile(
+    new URL("../src/app/files/FilesView.tsx", import.meta.url),
+    "utf8",
+  );
+  // 단축키와 메뉴가 같은 묶음을 쓴다.
+  assert.match(source, /\{ kind: "delete", scopeId, entries: selectedBatch\(scopeId, entry\) \}/);
+  assert.match(source, /kind: "delete",\s*scopeId: contextMenu\.scopeId,\s*entries: contextMenuBatch,/);
+  assert.match(source, /batch\.length > 1\s*\? moveDraggedEntries\(sourceScopeId, batch, targetFolderId\)/);
+  // 나눠 보내는 동안 폴더를 "바뀌는 중"으로 잡아, 남은 항목이 되살아나 보이지 않게 한다.
+  const batch = source.slice(
+    source.indexOf("async function runFolderBatch"),
+    source.indexOf("function clearFromFolder"),
+  );
+  assert.match(batch, /pendingFolderMutationsRef\.current\.set\([\s\S]*?runLimited\(entries, BATCH_CONCURRENCY, task\)[\s\S]*?finally/);
+  // 전체 선택은 맨 앞 창 안에서만, 입력칸에서는 하지 않는다.
+  const keys = source.slice(
+    source.indexOf("const handleUnclaimedKey"),
+    source.indexOf("handleUnclaimedKey(event);"),
+  );
+  assert.match(keys, /shouldIgnoreDesktopSelectionKeydown\(event\.target\)/);
+  assert.match(keys, /event\.key\.toLowerCase\(\) === "a"/);
+  assert.match(keys, /handleEntryShortcut\(event, scopeId, chosen\)/);
+});
+
+test("내려받기는 저장 위치 창 없이 바로 시작한다 (#48)", async () => {
+  const [desktop, mobile, viewer, activation] = await Promise.all(
+    [
+      "app/files/FilesView.tsx",
+      "app/files/MobileFilesView.tsx",
+      "app/files/MobileImageViewer.tsx",
+      "lib/client/file-activation.ts",
+    ].map((file) => readFile(new URL(`../src/${file}`, import.meta.url), "utf8")),
+  );
+  assert.match(activation, /export function downloadOriginal\([\s\S]*?nativeDownload\(/);
+  for (const source of [desktop, mobile, viewer]) {
+    assert.doesNotMatch(source, /streamDownloadToDisk|showSaveFilePicker/);
+  }
+  // 한 번에 누르는 자리: 아이콘·옆 미리보기·큰 창, 폰의 목록 줄·메뉴·사진 화면.
+  assert.match(desktop, /className=\{styles\.iconDownload\}[\s\S]{0,400}?downloadEntry\(entry\)/);
+  assert.match(desktop, /onClick=\{\(\) => downloadEntry\(sidePreviewEntry\)\}/);
+  assert.match(desktop, /onClick=\{\(\) => downloadEntry\(previewWindow\.entry\)\}/);
+  assert.match(mobile, /onClick=\{\(\) => download\(entry\)\}/);
+  assert.match(mobile, /download\(sheet\.entry\)/);
+  assert.match(viewer, /onClick=\{\(\) => onDownload\(entry\)\}/);
+});
+
+test("잠깐 끊긴 것과 진짜 실패를 구분하고 영어 문구를 그대로 내보내지 않는다 (#50)", () => {
+  const status = (code: number) => Object.assign(new Error("서버 문구"), { status: code });
+  for (const text of [
+    "Failed to fetch",
+    "NetworkError when attempting to fetch resource.",
+    "Load failed",
+  ]) {
+    assert.equal(isPassingFailure(new TypeError(text)), true);
+    assert.equal(errorMessage(new TypeError(text), "x"), "네트워크 연결이 끊겼습니다");
+  }
+  assert.equal(isPassingFailure(status(502)), true);
+  // 폴더가 사라졌거나 권한이 없는 것은 보던 목록을 남겨 두면 안 된다.
+  assert.equal(isPassingFailure(status(404)), false);
+  assert.equal(isPassingFailure(status(403)), false);
+  assert.equal(isPassingFailure(new TypeError("Cannot read properties of null")), false);
+  assert.equal(errorMessage(status(404), "x"), "서버 문구");
+  assert.equal(errorMessage("?", "기본"), "기본");
+});
+
+test("본 폴더는 다시 열 때 바로 보이고, 가려진 탭은 조회하지 않는다 (#50)", async () => {
+  const source = await readFile(
+    new URL("../src/app/files/FilesView.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    source.match(/data: remembered \?\? blankFolder\(\),/g)?.length,
+    4,
+    "새 창, 하위 폴더, 상위 폴더, 주소로 가기",
+  );
+  // 바로 보여 준 뒤에도 반드시 최신 목록을 다시 읽는다.
+  assert.equal(
+    source.match(/void loadDeskWindow\([^;]*?remembered !== null\)/g)?.length,
+    4,
+  );
+  const polling = source.slice(
+    source.indexOf("const pollLayouts = () =>"),
+    source.indexOf("}, [loadDeskWindow, loadLayout, loadRoot, narrow]);"),
+  );
+  assert.match(polling, /if \(!document\.hidden\) poll\(\);/);
+  assert.match(polling, /addEventListener\("visibilitychange"/);
 });

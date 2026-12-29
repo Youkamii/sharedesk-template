@@ -63,6 +63,7 @@ export const EN_FILES: Record<string, string> = {
   "이전 이미지": "Previous image",
   "미리보기 너비 조절": "Resize preview",
   "원본 열기": "Open original",
+  "연결이 끊겨 마지막으로 본 목록입니다": "Offline — showing the last list you saw",
   "다음 이미지": "Next image",
   "폴더 미리보기 닫기": "Close folder preview",
 
@@ -81,6 +82,9 @@ export const EN_FILES: Record<string, string> = {
   "폴더 열기": "Open folder",
   "열기": "Open",
   "다운로드": "Download",
+  "원본 내려받기": "Download original",
+  "{name} 원본 내려받기": "Download original of {name}",
+  "‘{name}’ 내려받기를 시작했습니다": "Started downloading ‘{name}’",
   "원래 위치": "Original location",
   "{name} 검색 결과 메뉴": "{name} search result menu",
   "{count}개 검색 결과": "{count} search results",
@@ -108,6 +112,12 @@ export const EN_FILES: Record<string, string> = {
   "상위 폴더를 만들지 못해 하위 폴더 {count}개를 건너뛰었습니다": "Skipped {count} subfolders because their parent could not be created",
   "취소": "Cancel",
   "완전 삭제": "Delete forever",
+  "여러 개 고르기": "Select several",
+  "고르기 끝내기": "Stop selecting",
+  "{count}개 선택": "{count} selected",
+  "고른 것에 할 일": "Actions for selected items",
+  "상위 폴더로": "Move up",
+  "완전히 삭제할까요? 되돌릴 수 없습니다.": "Delete forever? This cannot be undone.",
   "{count}개 항목 · 30일 후 자동 삭제":
     "{count} items · auto-deleted after 30 days",
   "모두 삭제 확인": "Confirm delete all",
@@ -200,6 +210,7 @@ export const EN_FILES: Record<string, string> = {
   "깊은 밤": "Deep Night",
   "여명": "Dawn",
   "밤바다": "Night Tide",
+  "내 배경": "My wallpaper",
   "벚꽃 오후": "Blossom Afternoon",
   "가을 간이역": "Autumn Station",
   "비 오는 골목": "Rainy Alley",
@@ -303,8 +314,6 @@ export const EN_FILES: Record<string, string> = {
   "공유 링크를 취소하지 못했습니다": "Could not cancel the share link",
   "아래 주소를 직접 선택해 복사해 주세요": "Please select and copy the address below yourself",
   // 다운로드
-  "브라우저 다운로드로 넘겼습니다. 이 브라우저에서는 진행량을 확인할 수 없습니다.":
-    "Handed off to the browser download. This browser can't show progress.",
   "다운로드에 실패했습니다": "Download failed",
   "다운로드를 시작하지 못했습니다": "Couldn't start the download",
 
@@ -323,6 +332,9 @@ export const EN_FILES: Record<string, string> = {
   "다운로드 목록": "Downloads",
   "다운로드 목록 닫기": "Close downloads",
   "선택한 {count}개 다운로드": "Download {count} selected",
+  "선택한 {count}개를 삭제할까요?": "Delete {count} selected items?",
+  "선택한 {count}개 삭제…": "Delete {count} selected…",
+  "선택한 {count}개 상위 폴더로": "Move {count} up a folder",
   "다운로드 {count}개": "{count} downloads",
   "{done}/{total} 완료": "{done}/{total} done",
   "대기 중": "Waiting",

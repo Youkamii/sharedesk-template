@@ -8,6 +8,7 @@ import type { ShareLinkDownloadSummary } from "@/lib/share-link-downloads";
 import type { ShareLink } from "@/lib/share-links";
 import ShareOutButton from "../ShareOutButton";
 import QrCodeToggle from "../QrCodeToggle";
+import { useWindowFrame } from "./window-frame";
 import styles from "./desktop.module.css";
 
 type Props = {
@@ -54,6 +55,11 @@ export default function ShareLinksWindow({
   onNotice,
   onActivate,
 }: Props) {
+  const frame = useWindowFrame("links", {
+    minWidth: 340,
+    minHeight: 320,
+    maximized,
+  });
   const router = useRouter();
   const [links, setLinks] = useState<ListedShareLink[]>([]);
   const [loading, setLoading] = useState(true);
@@ -155,11 +161,14 @@ export default function ShareLinksWindow({
   return (
     <section
       className={`${styles.folderWindow} ${styles.shareLinksWindow} ${active ? styles.activeWindow : ""} ${maximized ? styles.utilityMaximized : ""}`}
-      style={{ zIndex }}
+      style={{ zIndex, ...frame.style }}
       aria-label={t("생성된 링크")}
       onPointerDown={onActivate}
     >
-      <header className={styles.windowTitlebar}>
+      <header
+        className={styles.windowTitlebar}
+        onPointerDown={frame.startMove}
+      >
         <strong>{t("생성된 링크")}</strong>
         <span className={styles.windowControls}>
           <button type="button" aria-label={t("최소화")} onClick={onMinimize}>
@@ -249,6 +258,7 @@ export default function ShareLinksWindow({
           {t("새로고침")}
         </button>
       </footer>
+      {frame.edges}
     </section>
   );
 }

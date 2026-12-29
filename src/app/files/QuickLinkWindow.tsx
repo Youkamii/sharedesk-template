@@ -16,6 +16,7 @@ import {
   uploadWithProgress,
 } from "@/lib/client/transfer";
 import type { ShareLink } from "@/lib/share-links";
+import { useWindowFrame } from "./window-frame";
 import styles from "./desktop.module.css";
 
 type UploadSession =
@@ -75,6 +76,11 @@ export default function QuickLinkWindow({
   onNotice,
   onActivate,
 }: Props) {
+  const frame = useWindowFrame("quick", {
+    minWidth: 390,
+    minHeight: 300,
+    maximized,
+  });
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<QuickItem[]>([]);
@@ -347,11 +353,14 @@ export default function QuickLinkWindow({
   return (
     <section
       className={`${styles.folderWindow} ${styles.quickLinkWindow} ${active ? styles.activeWindow : ""} ${minimized ? styles.utilityHidden : ""} ${maximized ? styles.utilityMaximized : ""}`}
-      style={{ zIndex }}
+      style={{ zIndex, ...frame.style }}
       aria-label={t("간이 링크 만들기")}
       onPointerDown={onActivate}
     >
-      <header className={styles.windowTitlebar}>
+      <header
+        className={styles.windowTitlebar}
+        onPointerDown={frame.startMove}
+      >
         <strong>{t("간이 링크 만들기")}</strong>
         <span className={styles.windowControls}>
           <button type="button" aria-label={t("최소화")} onClick={onMinimize}>
@@ -469,6 +478,7 @@ export default function QuickLinkWindow({
       <footer className={styles.windowStatus}>
         <span>{t("링크는 만든 시점부터 1시간 동안 열립니다.")}</span>
       </footer>
+      {frame.edges}
     </section>
   );
 }

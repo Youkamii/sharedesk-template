@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { LOCALE_BCP47, translate, type Locale } from "@/lib/i18n";
+import { useWindowFrame } from "./window-frame";
 import styles from "./desktop.module.css";
 
 const CHAT_MAX_TEXT_LENGTH = 2_000;
@@ -60,6 +61,10 @@ export default function ChatPanel({
   onActivate,
   refreshTick = 0,
 }: Props) {
+  const frame = useWindowFrame("chat", {
+    minWidth: 300,
+    minHeight: 320,
+  });
   const router = useRouter();
   const [messages, setMessages] = useState<ClientChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -235,11 +240,14 @@ export default function ChatPanel({
   return (
     <section
       className={`${styles.folderWindow} ${styles.chatWindow} ${active ? styles.activeWindow : ""} ${minimized ? styles.utilityHidden : ""}`}
-      style={{ zIndex }}
+      style={{ zIndex, ...frame.style }}
       aria-label={t("데스크 채팅")}
       onPointerDown={onActivate}
     >
-      <header className={styles.windowTitlebar}>
+      <header
+        className={styles.windowTitlebar}
+        onPointerDown={frame.startMove}
+      >
         <strong>{t("데스크 채팅")}</strong>
         <span className={styles.windowControls}>
           <button type="button" aria-label={t("최소화")} onClick={onMinimize}>
@@ -287,6 +295,7 @@ export default function ChatPanel({
           {sending ? t("보내는 중…") : t("보내기")}
         </button>
       </form>
+      {frame.edges}
     </section>
   );
 }

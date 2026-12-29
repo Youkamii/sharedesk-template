@@ -25,6 +25,7 @@ import type { StorageSearchResult } from "@/lib/search";
 import EntryThumbnail from "./EntryThumbnail";
 import PixelFileIcon from "./PixelFileIcon";
 import { folderAddress } from "./ui-scale";
+import { useWindowFrame } from "./window-frame";
 import styles from "./desktop.module.css";
 
 type Location = StorageSearchResult;
@@ -71,6 +72,11 @@ export default function RecentFilesWindow({
   onKeyboardMenu,
   refreshTick = 0,
 }: Props) {
+  const frame = useWindowFrame("recent", {
+    minWidth: 340,
+    minHeight: 320,
+    maximized,
+  });
   const router = useRouter();
   const [days, setDays] = useState<number>(DEFAULT_RECENT_DAYS);
   const [data, setData] = useState<RecentFilesResponse | null>(null);
@@ -180,11 +186,14 @@ export default function RecentFilesWindow({
   return (
     <section
       className={`${styles.folderWindow} ${styles.shareLinksWindow} ${styles.recentFilesWindow} ${active ? styles.activeWindow : ""} ${maximized ? styles.utilityMaximized : ""}`}
-      style={{ zIndex }}
+      style={{ zIndex, ...frame.style }}
       aria-label={t("최근 파일")}
       onPointerDown={onActivate}
     >
-      <header className={styles.windowTitlebar}>
+      <header
+        className={styles.windowTitlebar}
+        onPointerDown={frame.startMove}
+      >
         <strong>{t("최근 파일")}</strong>
         <span className={styles.windowControls}>
           <button type="button" aria-label={t("최소화")} onClick={onMinimize}>
@@ -344,6 +353,7 @@ export default function RecentFilesWindow({
           {t("새로고침")}
         </button>
       </footer>
+      {frame.edges}
     </section>
   );
 }
