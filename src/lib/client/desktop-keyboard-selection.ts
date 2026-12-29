@@ -275,6 +275,27 @@ export function toggleDesktopSelectionKey(
   };
 }
 
+/** Shift를 누르고 고르기 — 처음 고른 것부터 누른 것까지를 보이는 순서로 고른다. */
+export function rangeDesktopSelection(
+  icons: readonly DesktopSelectableIcon[],
+  state: DesktopKeyboardSelectionState | null,
+  layoutKey: string,
+  additive = false,
+): DesktopKeyboardSelectionState {
+  const orderedLayoutKeys = desktopSpatialLayoutKeys(icons);
+  const current = reconcileDesktopKeyboardSelection(icons, state);
+  const anchorLayoutKey = current.anchorLayoutKey ?? layoutKey;
+  const selected = new Set([
+    ...(additive ? current.selectedLayoutKeys : []),
+    ...rangeBetween(orderedLayoutKeys, anchorLayoutKey, layoutKey),
+  ]);
+  return {
+    selectedLayoutKeys: orderedLayoutKeys.filter((key) => selected.has(key)),
+    anchorLayoutKey,
+    focusLayoutKey: layoutKey,
+  };
+}
+
 type KeyboardTarget = {
   tagName?: unknown;
   isContentEditable?: unknown;

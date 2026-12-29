@@ -1084,7 +1084,7 @@ test("the root desktop plane owns arrow navigation before an icon has focus", as
   );
   assert.match(
     canvas,
-    /onKeyDown=\{\(event\) => \{[\s\S]*?moveRootPlaneSelectionWithKeyboard\(event, data\.entries\)/,
+    /onKeyDown=\{\(event\) => \{[\s\S]*?moveRootPlaneSelectionWithKeyboard\(event, visibleEntries\)/,
   );
   assert.match(
     source,
@@ -1862,7 +1862,7 @@ test("여러 개를 고르면 지우기와 상위 폴더로 옮기기가 고른 
   // 지운 뒤 초점이 간 아이콘에서 바로 다음 Delete·F2가 먹는다.
   assert.match(source, /function focusAfterDelete\([^{]*\{[^}]*?keyboardSelectionRef\.current = null;/);
   // 창을 열거나 고르면 초점이 그 창으로 들어가, 전체 선택이 뒤의 바탕화면에 먹지 않는다.
-  assert.equal(source.match(/enterWindow\((?:id|item\.id|existing\.id)\);/g)?.length, 4);
+  assert.equal(source.match(/enterWindow\((?:id|item\.id|existing\.id)\);/g)?.length, 5);
   assert.match(source, /kind: "delete",\s*scopeId: contextMenu\.scopeId,\s*entries: contextMenuBatch,/);
   assert.match(source, /batch\.length > 1\s*\? moveDraggedEntries\(sourceScopeId, batch, targetFolderId\)/);
   // 나눠 보내는 동안 폴더를 "바뀌는 중"으로 잡아, 남은 항목이 되살아나 보이지 않게 한다.
@@ -1962,7 +1962,8 @@ test("본 폴더는 다시 열 때 바로 보이고, 가려진 탭은 조회하�
   );
   // 바로 보여 준 뒤에도 반드시 최신 목록을 다시 읽는다.
   assert.equal(
-    source.match(/void loadDeskWindow\([^;]*?remembered !== null\)/g)?.length,
+    source.match(/void loadDeskWindow\([^;]*?remembered !== null,\s*view\.details,?\s*\)/g)
+      ?.length,
     2,
   );
   const polling = source.slice(
@@ -1971,4 +1972,46 @@ test("본 폴더는 다시 열 때 바로 보이고, 가려진 탭은 조회하�
   );
   assert.match(polling, /if \(!document\.hidden\) pollLayouts\(\);/);
   assert.match(polling, /keepListFresh\(pollLists\)/);
+});
+
+test("정렬하거나 자세히 봐도 고르기·끌기·미리보기는 화면에 보이는 자리와 순서를 쓴다 (#56, #57)", async () => {
+  const source = await readFile(
+    new URL("../src/app/files/FilesView.tsx", import.meta.url),
+    "utf8",
+  );
+  const between = (from: string, to: string) =>
+    source.slice(source.indexOf(from), source.indexOf(to));
+  // 보이는 순서의 진실 원천은 arrangements 하나다.
+  assert.match(source, /function shownEntries\([\s\S]{0,160}?arrangements\.get\(scopeId\)/);
+  assert.match(source, /function boxFor\([\s\S]{0,160}?arrangements\.get\(scopeId\)/);
+  assert.match(
+    between("function keyboardSelectableIcons", "function currentKeyboardSelection"),
+    /boxFor\(scopeId, entry, index\)/,
+  );
+  assert.match(
+    between("function startSelectionRectangle", "function startIconDrag"),
+    /keyboardSelectableIcons\(scopeId, entries\)/,
+  );
+  // 정렬해서 보는 동안 끌어 놓은 것은 모두가 함께 쓰는 자리를 바꾸지 않는다.
+  const drop = between("function startIconDrag", "function openContextMenu(");
+  assert.ok(
+    drop.indexOf("if (arrangements.has(scopeId))") > 0 &&
+      drop.indexOf("if (arrangements.has(scopeId))") <
+        drop.indexOf("queuePlacementBatch("),
+  );
+  // 하나만 옮겨도 저장을 기다리지 않고 놓은 자리에 그린다.
+  assert.match(
+    between("function queuePlacement(", "function queuePlacementBatch("),
+    /setTransientPositions\(\(current\) => \(\{ \.\.\.current, \[key\]: placement \}\)\)/,
+  );
+  // 함께 쓰는 자리를 한꺼번에 바꾸는 것은 배치를 저장할 수 있는 사람만 한다.
+  assert.match(
+    source,
+    /function sharedLayoutActions\([\s\S]{0,160}?if \(!allowUpload \|\| viewOf\(scopeId\)\.details\) return null;/,
+  );
+  // 되돌리기는 그 뒤에 누가 다시 옮긴 아이콘을 건드리지 않는다.
+  assert.match(
+    between("function undoLayout", "function selectSnapDrops"),
+    /positions\[entry\.layoutKey\]\?\.version === placement\.version/,
+  );
 });

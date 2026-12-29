@@ -221,6 +221,13 @@ function gridPositionsFor(box: LayoutBox) {
   return computed;
 }
 
+/** 아이콘을 차례로 놓을 칸 — 왼쪽 위부터 가로로, 휴지통 자리는 빼고(#56). */
+export function rootDesktopGrid(
+  bounds: RootDesktopBounds,
+): ReadonlyArray<{ x: number; y: number }> {
+  return gridPositionsFor(layoutBoxFor(bounds, true));
+}
+
 function denseGridPositionsAround(
   occupied: readonly Pick<RootDesktopPlacement, "x" | "y">[],
   box: LayoutBox,

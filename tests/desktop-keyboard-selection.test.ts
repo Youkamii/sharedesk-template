@@ -4,6 +4,7 @@ import {
   desktopSpatialLayoutKeys,
   moveDesktopKeyboardSelection,
   nextDesktopLayoutKey,
+  rangeDesktopSelection,
   reconcileDesktopKeyboardSelection,
   shouldIgnoreDesktopSelectionKeydown,
   toggleDesktopSelectionKey,
@@ -257,4 +258,19 @@ test("text editing controls keep their arrow keys", () => {
     false,
   );
   assert.equal(shouldIgnoreDesktopSelectionKeydown(null), false);
+});
+
+test("Shift를 누르고 고르면 처음 고른 것부터 보이는 순서로 이어 고른다 (#57)", () => {
+  const first = selection(["b"], "b", "b");
+  const down = rangeDesktopSelection(grid, first, "e");
+  assert.deepEqual(down, selection(["b", "c", "d", "e"], "b", "e"));
+  // 시작점은 그대로라, 다시 누르면 거기서부터 새로 잡는다.
+  assert.deepEqual(rangeDesktopSelection(grid, down, "a"), selection(["a", "b"], "b", "a"));
+  // Ctrl까지 누르면 앞서 고른 것에 더한다.
+  assert.deepEqual(
+    rangeDesktopSelection(grid, selection(["f", "a"], "a", "a"), "b", true),
+    selection(["a", "b", "f"], "a", "b"),
+  );
+  // 고른 것이 없으면 누른 것 하나다.
+  assert.deepEqual(rangeDesktopSelection(grid, null, "d"), selection(["d"], "d", "d"));
 });

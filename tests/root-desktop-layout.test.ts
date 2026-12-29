@@ -455,7 +455,9 @@ test("ROOT만 스크롤을 막고 폴더 평면과 기존 CAS 저장 흐름은 �
   assert.match(css, /\.iconCanvas \{[\s\S]*?overflow: auto;/);
   assert.match(css, /\.rootCanvas \{[\s\S]*?overflow: hidden;/);
   assert.match(source, /const dimensions = isRoot \? null : planeDimensions/);
-  assert.match(source, /\{ width: "100%", height: "100%" \}/);
+  // 정렬한 바탕화면에 아이콘이 다 들어가지 않을 때만 아래로 늘어나고 스크롤한다(#56).
+  assert.match(source, /height: rootOverflows \? arrangement\.height : "100%"/);
+  assert.match(source, /rootOverflows \? styles\.rootScrolls : ""/);
   assert.match(
     source,
     /queueRootDesktopCorrectionsRef\.current = \([\s\S]*?corrections,[\s\S]*?expectedRevision,[\s\S]*?correctionToken,[\s\S]*?queuePlacementBatch\(/,

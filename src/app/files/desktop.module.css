@@ -615,6 +615,162 @@
   box-shadow: 2px 2px 0 rgb(5 9 20 / 55%);
 }
 
+/* 자세히 보기(#57) — 아이콘 하나를 한 줄로 눕히고 그 뒤에 나머지 칸을 붙인다.
+   옆으로 스크롤해도 이름 칸은 왼쪽에 남는다. */
+.detailsCanvas {
+  scroll-padding: 28px 0 0 190px;
+}
+
+.detailsCanvas .iconPlane {
+  min-width: max(100%, var(--detail-width));
+  min-height: calc(100% - 28px);
+}
+
+.detailsHeader {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: grid;
+  min-width: max(100%, var(--detail-width));
+  height: 28px;
+  grid-template-columns: var(--detail-columns);
+  background: #e5d6b7;
+  border-bottom: 2px solid #8f806d;
+}
+
+.detailsHeader > * {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 0 8px;
+  color: #3c4256;
+  font-size: 11px;
+  white-space: nowrap;
+  background: #e5d6b7;
+  border: 0;
+  border-right: 1px solid #b9a784;
+}
+
+.detailsHeader > button:hover,
+.detailsHeader > button:focus-visible {
+  background: #ffd27d;
+  outline: 0;
+}
+
+.detailsHeader > button[aria-pressed="true"] {
+  color: #10172b;
+  box-shadow: inset 0 -3px 0 #2d5c5b;
+}
+
+.detailsHeader > [data-numeric="true"] { justify-content: flex-end; }
+
+.detailsHeader > :first-child,
+.detailName {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.detailRow {
+  right: 0;
+  left: 0;
+  display: flex;
+  width: auto;
+  height: 28px;
+  padding: 0;
+  content-visibility: auto;
+}
+
+.windowCanvas .detailRow .iconMain {
+  display: grid;
+  width: 100%;
+  flex: none;
+  grid-template-columns: var(--detail-columns);
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  text-align: left;
+  background: #f4e7c5;
+  border: 0;
+  box-shadow: none;
+}
+
+.windowCanvas .detailRow:nth-child(even) .iconMain { background: #ecdeb9; }
+.windowCanvas .detailRow:hover .iconMain { background: #e2d09f; }
+.windowCanvas .detailRow.iconSelected .iconMain { background: #9cc7bf; }
+.windowCanvas .detailRow.dropTargetIcon .iconMain { background: #f4c9a4; }
+
+.windowCanvas .detailRow .iconMain:focus-visible {
+  outline: 2px solid #2d5c5b;
+  outline-offset: -2px;
+}
+
+.iconLabel { display: contents; }
+
+.detailName {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  background: inherit;
+  border-right: 1px solid #d3c29d;
+}
+
+.windowCanvas .detailName .iconName {
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  text-align: left;
+  text-shadow: none;
+}
+
+.windowCanvas .detailRow .iconMain svg { filter: none; }
+
+.detailCells { display: contents; }
+
+.detailCell {
+  overflow: hidden;
+  align-self: center;
+  padding: 0 8px;
+  color: #4b5063;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detailCell[data-numeric="true"] { text-align: right; }
+.iconSelected .detailCell { color: #1b1b2f; }
+
+/* 작은 그림에서는 NEW 표시와 라벨 색을 그림에 겹치지 않게 줄인다. */
+.detailName .newDot { top: -3px; right: -4px; width: 8px; height: 8px; }
+.detailName .iconGlyph { display: flex; align-items: center; gap: 5px; }
+.detailName .newCount { position: static; }
+.detailName .colorLabel { bottom: -3px; left: 2px; width: 16px; height: 3px; box-shadow: 0 0 0 1px #10172b; }
+
+/* 받기와 메뉴는 옆으로 스크롤해도 창의 오른쪽 끝에서 누를 수 있게 붙여 둔다. */
+.detailRow .iconMore,
+.detailRow .iconDownload {
+  position: sticky;
+  z-index: 2;
+  top: auto;
+  right: 4px;
+  left: auto;
+  flex: none;
+  align-self: center;
+  margin-left: -26px;
+}
+
+.detailRow .iconDownload { right: 33px; }
+
+/* 칸이 모자란 바탕화면을 정렬해 볼 때만. */
+.rootCanvas.rootScrolls { overflow: hidden auto; }
+
 .selectionRectangle {
   position: absolute;
   z-index: 50;
@@ -2321,6 +2477,92 @@ button.userName {
 .menuDanger:hover { color: #fff8e7; background: #a53c46; }
 .menuSeparator { height: 2px; margin: 4px 3px; background: #9c8c78; box-shadow: 0 1px 0 #fff8e7; }
 
+/* 보기·정렬(#56·#57) — 짧은 이름을 두 칸씩 놓아 한눈에 보이게 한다. */
+.viewMenu {
+  width: 252px;
+  gap: 8px;
+  padding: 9px;
+}
+
+.viewGroup {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.viewWide {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 4px;
+}
+
+.viewTitle {
+  grid-column: 1 / -1;
+  color: #4b5063;
+  font-size: 11px;
+}
+
+.viewTitle small {
+  margin-left: 4px;
+  color: #77706c;
+  font-size: 10px;
+}
+
+.viewChoice {
+  min-width: 0;
+  min-height: 27px;
+  overflow: hidden;
+  padding: 3px 7px;
+  color: #1b1b2f;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: #efe1c0;
+  border: 2px solid #b9a784;
+}
+
+.viewChoice:hover,
+.viewChoice:focus-visible {
+  color: #10172b;
+  background: #ffd27d;
+  outline: 0;
+}
+
+.viewChoice[aria-checked="true"] {
+  color: #fff8e7;
+  background: #2d5c5b;
+  border-color: #1b3a39;
+}
+
+.viewChoice[aria-checked="true"]:hover,
+.viewChoice[aria-checked="true"]:focus-visible {
+  background: #3f7a78;
+  border-color: #ffd27d;
+}
+
+.viewChoice[role="menuitemcheckbox"]::before {
+  content: "☐ ";
+}
+
+.viewChoice[role="menuitemcheckbox"][aria-checked="true"]::before {
+  content: "☑ ";
+}
+
+.submenuHost { position: relative; }
+.submenuHost > .menuItem { width: 100%; }
+.submenuHost > .menuItem[aria-expanded="true"] { background: #ffd27d; }
+
+.contextMenu.submenu {
+  position: absolute;
+  top: -7px;
+  left: calc(100% - 3px);
+}
+
+.contextMenu.submenu[data-side="left"] {
+  right: calc(100% - 3px);
+  left: auto;
+}
+
 /* 언어 선택 팝업 — contextMenu 모양을 그대로 쓰되 상단 바 아래에 붙인다.
    contextMenu보다 뒤에 있어야 position/width 재정의가 이긴다. */
 .languageMenu {
@@ -2728,14 +2970,35 @@ button.userName {
   max-width: min(620px, calc(100% - 28px));
   min-height: 40px;
   transform: translateX(-50%);
-  align-items: center;
-  gap: 9px;
-  padding: 8px 13px;
+  align-items: stretch;
   color: #10172b;
   background: #ffd27d;
   border: 2px solid #10172b;
   box-shadow: inset 2px 2px 0 #fff4d2, inset -2px -2px 0 #b5754f, 4px 4px 0 rgb(5 9 20 / 62%);
   animation: toastIn 180ms steps(2, end);
+}
+
+.toast button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 13px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+
+.toast .toastAction {
+  flex: none;
+  font-weight: 700;
+  border-left: 2px solid #10172b;
+}
+
+.toast .toastAction:hover,
+.toast .toastAction:focus-visible {
+  background: #fff4d2;
+  outline: 0;
 }
 
 @keyframes toastIn { from { transform: translate(-50%, 8px); opacity: 0; } }

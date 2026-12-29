@@ -9,6 +9,7 @@ import type {
   SetStateAction,
 } from "react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -38,6 +39,7 @@ import {
 import {
   isDesktopArrowKey,
   moveDesktopKeyboardSelection,
+  rangeDesktopSelection,
   reconcileDesktopKeyboardSelection,
   shouldIgnoreDesktopSelectionKeydown,
   toggleDesktopSelectionKey,
@@ -72,6 +74,28 @@ import {
   previewRows,
 } from "@/lib/client/folder-side-preview";
 import {
+  detailColumns,
+  mediaFacts,
+} from "@/lib/client/entry-info";
+import {
+  pressSortKey,
+  SORT_LABELS,
+  sortedBy,
+} from "@/lib/client/entry-sort";
+import {
+  arrangeIcons,
+  arrangeRows,
+  columnsWidth,
+  readFolderViews,
+  saveFolderView,
+  SHARED_VIEW,
+  shownOrder,
+  withOrder,
+  type Arrangement,
+  type EntryBox,
+  type FolderView,
+} from "@/lib/client/folder-view";
+import {
   collectDroppedTree,
   droppedDirectoryEntries,
   folderPathKey,
@@ -80,6 +104,15 @@ import {
   planFolderUpload,
   resolveUploadTargets,
 } from "@/lib/client/folder-upload";
+import {
+  gridSpot,
+  ICON_HEIGHT,
+  ICON_INSET_X,
+  ICON_INSET_Y,
+  ICON_WIDTH,
+  snapToGrid,
+  type Spot,
+} from "@/lib/client/icon-grid";
 import {
   groupLayoutMigrationTargets,
   migrateEntryLayoutKey,
@@ -111,7 +144,9 @@ import { createSerialQueue } from "@/lib/serial-queue";
 import {
   moveRootDesktopGroup,
   normalizeRootDesktopLayout,
+  ROOT_DESKTOP_BASE_BOUNDS,
   rootDesktopBoundsForViewport,
+  rootDesktopGrid,
   type RootDesktopCorrection,
 } from "@/lib/client/root-desktop-layout";
 import { useAutoDismissNotice } from "@/lib/client/use-auto-dismiss-notice";
@@ -170,6 +205,8 @@ import {
   type Locale,
 } from "@/lib/i18n";
 import { guestDisplayName } from "@/lib/nickname";
+import type { RecentActor } from "@/lib/recent-files";
+import type { EntryMedia } from "@/lib/storage/types";
 import {
   FOLDER_COLOR_IDS,
   type FolderColorId,
@@ -212,6 +249,8 @@ import {
   trackWindowDrag,
   windowSizeStyle,
 } from "./window-frame";
+import { DetailCells, DetailsHeader, detailTemplate } from "./DetailRows";
+import ViewMenu, { SubMenu, type SharedLayoutActions } from "./ViewMenu";
 import PixelFileIcon from "./PixelFileIcon";
 import TrashCanIcon from "./TrashCanIcon";
 import UploadPanel from "./UploadPanel";
@@ -249,7 +288,9 @@ type Entry = {
   isFolder: boolean;
   size: number | null;
   modifiedAt: string | null;
+  createdAt?: string;
   mimeType: string | null;
+  media?: EntryMedia;
   version: string | null;
 };
 
@@ -272,6 +313,8 @@ type FolderData = LayoutSnapshot & {
   layoutError: string | null;
   // 마지막 확인에 실패해 지금 목록이 낡았을 수 있다.
   stale?: boolean;
+  // 올린 사람(layoutKey마다). 자세히 보기(#57)일 때만 받는다.
+  uploaders?: Readonly<Record<string, RecentActor>>;
 };
 
 type Crumb = { id: string; name: string };
@@ -421,6 +464,7 @@ type DeskWindow = {
   minimized: boolean;
   maximized: boolean;
   sidePreviewLayoutKey: string | null;
+  view: FolderView;
   // 라벨 필터(#16 C-7) — 이 창·이 폴더에서만. 폴더를 옮기면(같은 폴더로 돌아와도) 비운다.
   labelFilter: FolderColorId | null;
   // NEW 점의 기준(#16 C-2) — 이 창이 지금 폴더의 목록을 처음 받은 순간의 확인 기준.
@@ -439,6 +483,17 @@ type ContextMenuState = {
   opener: HTMLElement | null;
   // 다중 선택 상태에서 연 항목 메뉴만 "선택한 N개 다운로드" 줄을 얹는다(0이면 없음).
   batchDownload?: number;
+  // 도구 줄의 "보기·정렬" 단추로 열었다.
+  viewOnly?: boolean;
+};
+
+// 함께 쓰는 자리를 한꺼번에 바꾸기 전의 자리(#56). version은 바꾼 직후의 것이라, 그 뒤에 누가
+// 다시 옮긴 아이콘은 버전이 달라 되돌리지 않는다.
+type LayoutUndo = {
+  scopeId: string;
+  folderId: string;
+  notice: string;
+  spots: ReadonlyMap<string, Placement>;
 };
 
 type ScopedRequest = {
@@ -480,6 +535,8 @@ type EntryProperties = {
     size: number | null;
     modifiedAt: string | null;
     mimeType: string | null;
+    createdAt: string | null;
+    media: EntryMedia | null;
   };
   uploadedBy: string | null;
   uploadedAt: string | null;
@@ -529,13 +586,14 @@ const DOWNLOAD_FIRST_STORAGE_KEY = "sharedesk.download-first";
 const SIDE_PREVIEW_WIDTH_STORAGE_KEY = "sharedesk.side-preview-width";
 // 옆 미리보기에서 작은 그림을 미리 받아 둘 앞뒤 장수.
 const SIDE_PREVIEW_NEARBY = 8;
-const ICON_WIDTH = 88;
-const ICON_HEIGHT = 94;
-const ICON_COLUMN_WIDTH = 96;
-const ICON_ROW_HEIGHT = 104;
-const ICON_COLUMNS = 6;
-const ICON_INSET_X = 12;
-const ICON_INSET_Y = 10;
+const SNAP_TO_GRID_STORAGE_KEY = "sharedesk.snap-to-grid";
+// 창 좌우 테두리. 창 안의 너비를 재기 전에 쓴다.
+const WINDOW_BORDERS = 4;
+// 줄이 창을 꽉 채워도 빈 곳을 누르거나 끌어 고를 수 있게 남기는 자리.
+const DETAILS_FREE_HEIGHT = 44;
+const VIEW_MENU_WIDTH = 252;
+const VIEW_MENU_HEIGHT = 372;
+const UNDO_NOTICE_MS = 12_000;
 const PLANE_MIN_HEIGHT = 220;
 const MAX_LOGICAL_COORDINATE = 1_000_000;
 
@@ -590,9 +648,13 @@ function mergeFolderData(current: FolderData, incoming: FolderData): FolderData 
   ) {
     return incoming;
   }
-  if (incoming.revision >= current.revision) return incoming;
-  return {
+  const merged = {
     ...incoming,
+    uploaders: incoming.uploaders ?? current.uploaders,
+  };
+  if (incoming.revision >= current.revision) return merged;
+  return {
+    ...merged,
     revision: current.revision,
     positions: current.positions,
   };
@@ -632,18 +694,19 @@ function clamp(value: number, min = 0, max = 1) {
   return Math.max(min, Math.min(max, value));
 }
 
+// 보는 방법을 기억하는 이름. 바탕화면과 루트 폴더의 id는 어느 스페이스에서나 같아 스페이스를 붙인다.
+function viewKey(spaceSlug: string | null, folderId: string) {
+  return folderId === ROOT_ID || folderId === ROOT_SCOPE
+    ? `${spaceSlug ?? ""}/${folderId}`
+    : folderId;
+}
+
 function detachedListScope(folderId: string) {
   return `${DETACHED_LIST_SCOPE_PREFIX}${folderId}`;
 }
 
 function defaultPlacement(index: number): Placement {
-  const column = index % ICON_COLUMNS;
-  const row = Math.floor(index / ICON_COLUMNS);
-  return {
-    x: ICON_INSET_X + column * ICON_COLUMN_WIDTH,
-    y: ICON_INSET_Y + row * ICON_ROW_HEIGHT,
-    version: 0,
-  };
+  return { ...gridSpot(index), version: 0 };
 }
 
 function beginScopedRequest(
@@ -781,7 +844,7 @@ function itemContextMenuHeight(
 function desktopContextMenuHeight(allowUpload: boolean, allowEdit: boolean) {
   // 새 폴더·파일 업로드와 구분선은 업로드 권한, 새 메모장(내용 저장이 필요)은
   // 편집 권한이 있을 때만 나온다. 배경 선택은 관리자 설정으로 옮겨 여기 없다.
-  return allowUpload ? (allowEdit ? 194 : 159) : 79;
+  return allowUpload ? (allowEdit ? 239 : 204) : 124;
 }
 
 function previewTextReadOnlyReason(
@@ -993,6 +1056,14 @@ export default function FilesView({
   const [deskWindows, setDeskWindows] = useState<DeskWindow[]>([]);
   const [selected, setSelected] = useState<BatchSelection>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  // 바탕화면을 보는 방법(#56). 폴더 창의 것은 창마다 DeskWindow.view에 있다.
+  const [desktopView, setDesktopView] = useState<FolderView>(SHARED_VIEW);
+  const [snapDrops, setSnapDrops] = useState(false);
+  const [layoutUndo, setLayoutUndo] = useState<LayoutUndo | null>(null);
+  // 폴더 창 안의 실제 너비(창 id마다) — 옆 미리보기와 스크롤 막대를 뺀 것이다.
+  const [canvasWidths, setCanvasWidths] = useState<
+    Readonly<Record<string, number>>
+  >({});
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [shareEntry, setShareEntry] = useState<Entry | null>(null);
   // 외부 공유 링크 창의 대상 파일 (관리자·수정 가능 역할 전용).
@@ -1308,6 +1379,81 @@ export default function FilesView({
       }),
     [rootData.entries, rootData.positions, rootDesktopBounds],
   );
+  // 자세히 보기의 "올린 사람". 최근 파일 창과 같은 이름을 쓴다.
+  const uploaderName = useCallback(
+    (data: FolderData, entry: Entry) => {
+      const uploader = data.uploaders?.[entry.layoutKey];
+      if (!uploader) return null;
+      return uploader.guest
+        ? guestDisplayName(uploader.name, t)
+        : (uploader.name ?? t("멤버"));
+    },
+    [t],
+  );
+  // 정렬하거나 자세히 보는 곳의 순서와 자리(#56·#57). 함께 쓰는 자리 그대로 보는 곳은 없다.
+  const arrangements = useMemo(() => {
+    const next = new Map<string, Arrangement<Entry>>();
+    if (desktopView.icons) {
+      next.set(
+        ROOT_SCOPE,
+        arrangeIcons(sortedBy(rootData.entries, desktopView.icons), {
+          width: rootDesktopBounds.width,
+          cells: rootDesktopGrid(rootDesktopBounds),
+        }),
+      );
+    }
+    for (const item of deskWindows) {
+      const order = shownOrder(item.view);
+      if (!order) continue;
+      const entries = sortedBy(
+        filterEntriesByLabel(item.data.entries, folderColors, item.labelFilter),
+        order,
+        (entry) => uploaderName(item.data, entry),
+      );
+      const width = canvasWidths[item.id] ?? item.width - WINDOW_BORDERS;
+      next.set(
+        item.id,
+        item.view.details
+          ? arrangeRows(entries, {
+              width,
+              columns: detailColumns(item.data.entries, {
+                uploader: !isGuest,
+              }),
+            })
+          : arrangeIcons(entries, { width }),
+      );
+    }
+    return next;
+  }, [
+    canvasWidths,
+    deskWindows,
+    desktopView.icons,
+    folderColors,
+    isGuest,
+    rootData.entries,
+    rootDesktopBounds,
+    uploaderName,
+  ]);
+  // 창 크기뿐 아니라 옆 미리보기와 스크롤 막대도 창 안의 너비를 바꾼다. 화면에서 잰다.
+  const openWindowIds = deskWindows
+    .filter((item) => !item.minimized)
+    .map((item) => item.id)
+    .join();
+  useEffect(() => {
+    const observer = new ResizeObserver((changes) => {
+      const measured = Object.fromEntries(
+        changes.map(({ target }) => [
+          (target as HTMLElement).dataset.canvasScope,
+          target.clientWidth,
+        ]),
+      );
+      setCanvasWidths((current) => ({ ...current, ...measured }));
+    });
+    document
+      .querySelectorAll("[data-folder-window] [data-canvas-scope]")
+      .forEach((canvas) => observer.observe(canvas));
+    return () => observer.disconnect();
+  }, [openWindowIds]);
   const dialogOpen = dialog !== null;
   const updatePanelOpen = updatePanel !== null;
   const starConsentOpen = starConsent !== null;
@@ -1320,9 +1466,15 @@ export default function FilesView({
       updateRun.phase === "deploying");
 
   const fetchFolder = useCallback(
-    async (folderId: string, signal: AbortSignal): Promise<FolderData> => {
+    async (
+      folderId: string,
+      signal: AbortSignal,
+      uploaders = false,
+    ): Promise<FolderData> => {
       const listResponse = await fetch(
-        apiPath(`/api/drive/list?folderId=${encodeURIComponent(folderId)}`),
+        apiPath(
+          `/api/drive/list?folderId=${encodeURIComponent(folderId)}${uploaders ? "&uploaders=1" : ""}`,
+        ),
         { cache: "no-store", signal },
       );
       if (listResponse.status === 401) {
@@ -1347,6 +1499,7 @@ export default function FilesView({
 
       return {
         entries: Array.isArray(listBody.entries) ? listBody.entries : [],
+        uploaders: listBody.uploaders,
         folderIdentity: snapshot.folderIdentity ?? null,
         positions: snapshot.positions ?? {},
         revision: snapshot.revision ?? 0,
@@ -1431,7 +1584,13 @@ export default function FilesView({
   );
 
   const loadDeskWindow = useCallback(
-    async (windowId: string, folderId: string, quiet = false) => {
+    async (
+      windowId: string,
+      folderId: string,
+      quiet = false,
+      details = windowsRef.current.find((item) => item.id === windowId)?.view
+        .details,
+    ) => {
       if ((pendingFolderMutationsRef.current.get(folderId) ?? 0) > 0) {
         foldersNeedingRefreshRef.current.add(folderId);
         return false;
@@ -1449,7 +1608,11 @@ export default function FilesView({
         );
       }
       try {
-        const data = await fetchFolder(folderId, request.controller.signal);
+        const data = await fetchFolder(
+          folderId,
+          request.controller.signal,
+          details,
+        );
         if (
           listRequestsRef.current.get(windowId) !== request ||
           (pendingFolderMutationsRef.current.get(folderId) ?? 0) > 0 ||
@@ -1896,10 +2059,16 @@ export default function FilesView({
       );
       if (previewWidth > 0) setSidePreviewWidth(previewWidth);
       setWindowSizes(readWindowSizes());
+      setSnapDrops(
+        window.localStorage.getItem(SNAP_TO_GRID_STORAGE_KEY) === "true",
+      );
+      setDesktopView(
+        readFolderViews()[viewKey(spaceSlug, ROOT_SCOPE)] ?? SHARED_VIEW,
+      );
     } catch {
       // 저장소 접근이 막힌 브라우저에서는 기본값을 쓴다.
     }
-  }, []);
+  }, [spaceSlug]);
 
   // NEW 배지(#16 C-2): 이 데스크(원점·스페이스·사용자)의 확인 기록을 연다.
   useEffect(() => {
@@ -2242,7 +2411,9 @@ export default function FilesView({
             .find((item) => item.id === current.scopeId)
             ?.path.at(-2),
       );
-      const height = current.searchResult
+      const height = current.viewOnly
+        ? VIEW_MENU_HEIGHT
+        : current.searchResult
         ? searchContextMenuHeight(current.searchResult.entry, allowEdit)
         : current.entry
           ? itemContextMenuHeight(
@@ -2259,7 +2430,12 @@ export default function FilesView({
         x: clamp(
           current.x,
           8,
-          Math.max(8, resizedViewport.width - 210 - 8),
+          Math.max(
+            8,
+            resizedViewport.width -
+              (current.viewOnly ? VIEW_MENU_WIDTH : 210) -
+              8,
+          ),
         ),
         y: clamp(
           current.y,
@@ -2304,13 +2480,14 @@ export default function FilesView({
     if (!contextMenu) return;
     const focusFrame = window.requestAnimationFrame(() => {
       contextMenuRef.current
-        ?.querySelector<HTMLElement>('[role="menuitem"]')
+        ?.querySelector<HTMLElement>('[role^="menuitem"]')
         ?.focus();
     });
     const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (!contextMenuRef.current?.contains(event.target as Node)) {
-        setContextMenu(null);
-      }
+      const target = event.target as Element;
+      // "보기·정렬" 단추는 스스로 여닫는다.
+      if (target.closest("[data-view-menu-button]")) return;
+      if (!contextMenuRef.current?.contains(target)) setContextMenu(null);
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer, true);
     return () => {
@@ -2711,6 +2888,78 @@ export default function FilesView({
 
   function scopeData(scopeId: string) {
     return scopeId === ROOT_SCOPE ? rootData : scopeWindow(scopeId)?.data;
+  }
+
+  function viewOf(scopeId: string): FolderView {
+    return scopeId === ROOT_SCOPE
+      ? desktopView
+      : (scopeWindow(scopeId)?.view ?? SHARED_VIEW);
+  }
+
+  // 보는 방법을 바꾸고 이 폴더의 것으로 기억한다(#56·#57).
+  function changeView(scopeId: string, view: FolderView) {
+    setContextMenu(null);
+    const chosen = selectedEntries(scopeId).at(-1);
+    if (scopeId === ROOT_SCOPE) {
+      setDesktopView(view);
+      saveFolderView(viewKey(spaceSlug, ROOT_SCOPE), view);
+    } else {
+      const folderId = scopeFolderId(scopeId);
+      const opensDetails = view.details && !viewOf(scopeId).details;
+      setDeskWindows((current) =>
+        current.map((item) => (item.id === scopeId ? { ...item, view } : item)),
+      );
+      saveFolderView(viewKey(spaceSlug, folderId), view);
+      // 올린 사람은 자세히 볼 때만 받아 온다.
+      if (opensDetails) void loadDeskWindow(scopeId, folderId, true, true);
+    }
+    // 고른 것이 새 자리에서도 보이게 하고, 고른 것이 없으면 맨 위부터 보여 준다.
+    window.requestAnimationFrame(() => {
+      const button = chosen && findEntryButton(scopeId, chosen.id);
+      if (button) button.scrollIntoView({ block: "nearest" });
+      else scopeCanvas(scopeId)?.parentElement?.scrollTo(0, 0);
+    });
+  }
+
+  // 바탕화면은 그대로 두고, 같은 폴더를 자세히 보기 창으로 연다.
+  function openDesktopDetails() {
+    const existing = windowsRef.current.find(
+      (item) => item.path.at(-1)?.id === ROOT_ID,
+    );
+    if (existing) {
+      focusWindow(existing.id);
+      enterWindow(existing.id);
+      changeView(existing.id, { ...existing.view, details: true });
+      return;
+    }
+    setContextMenu(null);
+    openFolderWindow([{ id: ROOT_ID, name: "ShareDesk" }], {
+      ...(readFolderViews()[viewKey(spaceSlug, ROOT_ID)] ?? SHARED_VIEW),
+      details: true,
+    });
+  }
+
+  function toggleViewMenu(scopeId: string, button: HTMLElement) {
+    if (contextMenu?.viewOnly && contextMenu.scopeId === scopeId) {
+      setContextMenu(null);
+      return;
+    }
+    const rect = button.getBoundingClientRect();
+    setContextMenu({
+      x: clamp(
+        logicalClientCoordinate(rect.left, uiScale),
+        8,
+        Math.max(8, logicalViewport.width - VIEW_MENU_WIDTH - 8),
+      ),
+      y: clamp(
+        logicalClientCoordinate(rect.bottom, uiScale) + 4,
+        8,
+        Math.max(8, logicalViewport.height - VIEW_MENU_HEIGHT - 8),
+      ),
+      scopeId,
+      viewOnly: true,
+      opener: button,
+    });
   }
 
   function scopeFolderId(scopeId: string) {
@@ -3321,6 +3570,25 @@ export default function FilesView({
       return;
     }
 
+    const id = openFolderWindow(
+      path,
+      readFolderViews()[viewKey(spaceSlug, folder.id)] ?? SHARED_VIEW,
+      (openedId, loaded) => revealAfter(openedId)(loaded),
+    );
+    if (highlightEntry) {
+      setSelected({
+        scopeId: id,
+        layoutKeys: [highlightEntry.layoutKey],
+      });
+    }
+  }
+
+  function openFolderWindow(
+    path: Crumb[],
+    view: FolderView,
+    onLoaded: (windowId: string, loaded: boolean) => void = () => {},
+  ): string {
+    const folderId = path.at(-1)!.id;
     const id = `folder-${++windowIdRef.current}`;
     const { width, height } = sizeToOpen("folder");
     const cascade = (windowIdRef.current % 5) * 24;
@@ -3337,7 +3605,7 @@ export default function FilesView({
         logicalViewport.height - TASK_BAR - height - 6,
       ),
     );
-    const remembered = rememberedFolder(folder.id);
+    const remembered = rememberedFolder(folderId);
     const next: DeskWindow = {
       id,
       path: [...path],
@@ -3349,6 +3617,7 @@ export default function FilesView({
       minimized: false,
       maximized: false,
       sidePreviewLayoutKey: null,
+      view,
       labelFilter: null,
       newBaseline: null,
       data: remembered ?? blankFolder(),
@@ -3363,15 +3632,10 @@ export default function FilesView({
         error: null,
       },
     }));
-    if (highlightEntry) {
-      setSelected({
-        scopeId: id,
-        layoutKeys: [highlightEntry.layoutKey],
-      });
-    }
-    void loadDeskWindow(id, folder.id, remembered !== null).then(
-      revealAfter(id),
+    void loadDeskWindow(id, folderId, remembered !== null, view.details).then(
+      (loaded) => onLoaded(id, loaded),
     );
+    return id;
   }
 
   function rememberedFolder(folderId: string): FolderData | null {
@@ -3400,6 +3664,9 @@ export default function FilesView({
   function showFolder(windowId: string, path: Crumb[]) {
     const folderId = path.at(-1)!.id;
     const remembered = rememberedFolder(folderId);
+    // 따로 정해 둔 것이 없는 폴더는 지금 창에서 보던 방법 그대로 이어서 본다.
+    const view =
+      readFolderViews()[viewKey(spaceSlug, folderId)] ?? viewOf(windowId);
     cancelScopeRequests(windowId);
     setSelected((current) =>
       current?.scopeId === windowId ? null : current,
@@ -3411,6 +3678,7 @@ export default function FilesView({
               ...item,
               path,
               sidePreviewLayoutKey: null,
+              view,
               labelFilter: null,
               newBaseline: null,
               data: remembered ?? blankFolder(),
@@ -3422,7 +3690,12 @@ export default function FilesView({
       ...current,
       [windowId]: { value: folderAddress(path), busy: false, error: null },
     }));
-    void loadDeskWindow(windowId, folderId, remembered !== null);
+    void loadDeskWindow(
+      windowId,
+      folderId,
+      remembered !== null,
+      view.details,
+    );
   }
 
   function sizeToOpen(kind: PlacedWindowKind) {
@@ -3596,7 +3869,10 @@ export default function FilesView({
   }
 
   // 이 자리에서 고른 것. 고른 뒤 다른 사람이 지운 항목은 빠진다.
+  // 화면에 보이는 것들을 보이는 순서대로.
   function shownEntries(scopeId: string): Entry[] {
+    const arrangement = arrangements.get(scopeId);
+    if (arrangement) return arrangement.entries;
     if (scopeId === ROOT_SCOPE) return rootData.entries;
     const item = scopeWindow(scopeId);
     return item ? windowVisibleEntries(item) : [];
@@ -4809,21 +5085,23 @@ export default function FilesView({
     return defaultPlacement(index);
   }
 
+  // 화면에 그려지는 자리. 정렬했으면 그 순서의 자리, 아니면 함께 쓰는 자리(placementFor)다.
+  function boxFor(scopeId: string, entry: Entry, index: number): EntryBox {
+    const arranged = arrangements.get(scopeId)?.boxes.get(entry.layoutKey);
+    if (arranged) return arranged;
+    const { x, y } = placementFor(scopeId, entry, index);
+    return { x, y, width: ICON_WIDTH, height: ICON_HEIGHT };
+  }
+
   function keyboardSelectableIcons(
     scopeId: string,
     entries: Entry[],
   ): DesktopSelectableIcon[] {
-    return entries.map((entry, index) => {
-      const placement = placementFor(scopeId, entry, index);
-      return {
-        layoutKey: entry.layoutKey,
-        x: placement.x,
-        y: placement.y,
-        width: ICON_WIDTH,
-        height: ICON_HEIGHT,
-        order: index,
-      };
-    });
+    return entries.map((entry, index) => ({
+      layoutKey: entry.layoutKey,
+      ...boxFor(scopeId, entry, index),
+      order: index,
+    }));
   }
 
   function currentKeyboardSelection(
@@ -4862,9 +5140,17 @@ export default function FilesView({
     entries: Entry[],
     layoutKey: string,
     additive: boolean,
+    range: boolean,
   ) {
     const icons = keyboardSelectableIcons(scopeId, entries);
-    const next = additive
+    const next = range
+      ? rangeDesktopSelection(
+          icons,
+          currentKeyboardSelection(scopeId, icons),
+          layoutKey,
+          additive,
+        )
+      : additive
       ? toggleDesktopSelectionKey(
           icons,
           currentKeyboardSelection(scopeId, icons),
@@ -5019,6 +5305,8 @@ export default function FilesView({
   }
 
   function planeDimensions(scopeId: string, entries: Entry[]) {
+    const arrangement = arrangements.get(scopeId);
+    if (arrangement) return arrangement;
     let width = 0;
     let height = PLANE_MIN_HEIGHT;
     entries.forEach((entry, index) => {
@@ -5118,6 +5406,8 @@ export default function FilesView({
       });
       return false;
     }
+    // 저장이 끝날 때까지 옛 자리로 돌아가 보이지 않게, 놓은 자리에 바로 그린다.
+    setTransientPositions((current) => ({ ...current, [key]: placement }));
     const existing = saveQueueRef.current.get(key);
     if (existing) {
       // 이미 저장이 진행 중이다 — 최신 좌표로 덮고, 끝나면 이어서 보낸다.
@@ -5220,6 +5510,174 @@ export default function FilesView({
     });
     void pumpBatchSave(nodes);
     return true;
+  }
+
+  // 바탕화면은 정해진 칸 안에서, 폴더 창은 끝없는 격자에 맞춘다.
+  function gridCells(scopeId: string) {
+    return scopeId === ROOT_SCOPE
+      ? rootDesktopGrid(rootDesktopBounds)
+      : undefined;
+  }
+
+  // 함께 쓰는 자리를 한꺼번에 바꾼다(#56). 모두의 화면이 바뀌므로 되돌릴 수 있게 한다.
+  function moveForEveryone(
+    scopeId: string,
+    spots: ReadonlyMap<string, Spot>,
+    notice: string,
+  ): boolean {
+    const data = scopeData(scopeId);
+    if (!data) return false;
+    const moves = data.entries.flatMap((entry, index) => {
+      const from = placementFor(scopeId, entry, index);
+      const to = spots.get(entry.layoutKey);
+      return to && (to.x !== from.x || to.y !== from.y)
+        ? [{ entry, from, placement: { ...from, ...to } }]
+        : [];
+    });
+    if (moves.length === 0) {
+      setNotice(t("이미 그렇게 놓여 있습니다"));
+      return true;
+    }
+    const folderId = scopeFolderId(scopeId);
+    const queued = queuePlacementBatch(
+      scopeId,
+      folderId,
+      data.folderIdentity,
+      layoutSaveGeneration(scopeId),
+      moves.map(({ entry, placement }) => ({ entry, placement })),
+    );
+    if (!queued) {
+      setNotice(t("앞서 옮긴 자리를 저장하는 중입니다. 잠시 뒤 다시 해 주세요"));
+      return false;
+    }
+    setLayoutUndo({
+      scopeId,
+      folderId,
+      notice,
+      spots: new Map(
+        moves.map(({ entry, from }) => [
+          entry.layoutKey,
+          { ...from, version: from.version + 1 },
+        ]),
+      ),
+    });
+    setNotice(notice, UNDO_NOTICE_MS);
+    return true;
+  }
+
+  function alignIcons(scopeId: string) {
+    setContextMenu(null);
+    const icons = (scopeData(scopeId)?.entries ?? []).flatMap((entry, index) => {
+      const spot = placementFor(scopeId, entry, index);
+      // 이 화면이 좁아 잠시 안쪽에 그린 아이콘은 원래 자리를 덮어쓰지 않는다.
+      const stored = scopeData(scopeId)?.positions[entry.layoutKey];
+      return stored && stored.x === spot.x && stored.y === spot.y
+        ? [{ layoutKey: entry.layoutKey, spot }]
+        : [];
+    });
+    const aligned = snapToGrid(
+      icons.map(({ spot }) => spot),
+      { cells: gridCells(scopeId) },
+    );
+    moveForEveryone(
+      scopeId,
+      new Map(icons.map(({ layoutKey }, index) => [layoutKey, aligned[index]])),
+      t("줄을 맞췄습니다. 모두에게 이렇게 보입니다"),
+    );
+  }
+
+  function shareOrder(scopeId: string) {
+    setContextMenu(null);
+    const data = scopeData(scopeId);
+    const view = viewOf(scopeId);
+    if (!data || !view.icons) return;
+    const entries = sortedBy(data.entries, view.icons);
+    let spots = entries.map((_, index): Spot => gridSpot(index));
+    if (scopeId === ROOT_SCOPE) {
+      // 가장 작은 화면에도 있는 칸에 놓아야 누가 봐도 같은 순서다.
+      const everywhere = rootDesktopGrid(ROOT_DESKTOP_BASE_BOUNDS);
+      const cells =
+        entries.length <= everywhere.length
+          ? everywhere
+          : rootDesktopGrid(rootDesktopBounds);
+      if (entries.length > cells.length) {
+        setNotice(t("아이콘이 너무 많아 바탕화면에 순서대로 놓을 수 없습니다"));
+        return;
+      }
+      spots = cells.slice(0, entries.length);
+    }
+    const moved = moveForEveryone(
+      scopeId,
+      new Map(entries.map((entry, index) => [entry.layoutKey, spots[index]])),
+      t("이 순서로 놓았습니다. 모두에게 이렇게 보입니다"),
+    );
+    if (moved) changeView(scopeId, { ...view, icons: null });
+  }
+
+  function undoLayout() {
+    setContextMenu(null);
+    if (!layoutUndo) return;
+    const { scopeId, folderId, spots } = layoutUndo;
+    if (
+      [...spots.keys()].some((layoutKey) =>
+        saveQueueRef.current.has(`${scopeId}:${layoutKey}`),
+      )
+    ) {
+      setNotice(
+        t("앞서 옮긴 자리를 저장하는 중입니다. 잠시 뒤 다시 해 주세요"),
+        UNDO_NOTICE_MS,
+      );
+      return;
+    }
+    setLayoutUndo(null);
+    const data =
+      liveFolderId(scopeId) === folderId ? scopeData(scopeId) : undefined;
+    // 그 뒤에 누가 다시 옮긴 아이콘은 그 자리에 둔다.
+    const placements = (data?.entries ?? []).flatMap((entry) => {
+      const placement = spots.get(entry.layoutKey);
+      return placement &&
+        data?.positions[entry.layoutKey]?.version === placement.version
+        ? [{ entry, placement }]
+        : [];
+    });
+    if (!data || placements.length === 0) {
+      setNotice(t("되돌릴 자리가 없습니다"));
+      return;
+    }
+    queuePlacementBatch(
+      scopeId,
+      folderId,
+      data.folderIdentity,
+      layoutSaveGeneration(scopeId),
+      placements,
+    );
+    setNotice(t("앞의 자리로 되돌렸습니다"));
+  }
+
+  function selectSnapDrops(snap: boolean) {
+    setSnapDrops(snap);
+    setContextMenu(null);
+    try {
+      window.localStorage.setItem(SNAP_TO_GRID_STORAGE_KEY, String(snap));
+    } catch {
+      // 저장이 막혀도 현재 탭에서는 선택을 유지한다.
+    }
+  }
+
+  // 함께 쓰는 자리를 바꿀 수 있는 사람에게, 아이콘으로 볼 때만 준다.
+  function sharedLayoutActions(scopeId: string): SharedLayoutActions | null {
+    if (!allowUpload || viewOf(scopeId).details) return null;
+    return {
+      snap: snapDrops,
+      onSnap: selectSnapDrops,
+      onAlign: () => alignIcons(scopeId),
+      onShareOrder: () => shareOrder(scopeId),
+      onUndo:
+        layoutUndo?.scopeId === scopeId &&
+        layoutUndo.folderId === scopeFolderId(scopeId)
+          ? undoLayout
+          : null,
+    };
   }
 
   queueRootDesktopCorrectionsRef.current = (
@@ -5985,16 +6443,7 @@ export default function FilesView({
     const startY = (event.clientY - bounds.top) / uiScale;
     const additive = event.ctrlKey || event.metaKey;
     const initialSelection = selected;
-    const candidates = entries.map((entry, index) => {
-      const placement = placementFor(scopeId, entry, index);
-      return {
-        layoutKey: entry.layoutKey,
-        x: placement.x,
-        y: placement.y,
-        width: ICON_WIDTH,
-        height: ICON_HEIGHT,
-      };
-    });
+    const candidates = keyboardSelectableIcons(scopeId, entries);
     let moved = false;
 
     event.preventDefault();
@@ -6186,6 +6635,12 @@ export default function FilesView({
         }
         return;
       }
+      if (arrangements.has(scopeId)) {
+        if (!viewOf(scopeId).details) {
+          setNotice(t("정렬해서 보는 중이라 자리는 바뀌지 않습니다"));
+        }
+        return;
+      }
       const deltaX = logicalPointerDelta(lastClientX - startX, uiScale);
       const deltaY = logicalPointerDelta(lastClientY - startY, uiScale);
       const movedRootPlacements =
@@ -6200,6 +6655,32 @@ export default function FilesView({
               },
             )
           : null;
+      const dropped = dragNodes.map(
+        (node, nodeIndex) =>
+          movedRootPlacements?.[nodeIndex] ?? {
+            ...node.startPlacement,
+            x: clamp(
+              node.startPlacement.x + deltaX,
+              0,
+              MAX_LOGICAL_COORDINATE,
+            ),
+            y: clamp(
+              node.startPlacement.y + deltaY,
+              0,
+              MAX_LOGICAL_COORDINATE,
+            ),
+          },
+      );
+      const spots = snapDrops
+        ? snapToGrid(dropped, {
+            fixed: (data?.entries ?? []).flatMap((candidate, candidateIndex) =>
+              dragEntries.includes(candidate)
+                ? []
+                : [placementFor(scopeId, candidate, candidateIndex)],
+            ),
+            cells: gridCells(scopeId),
+          })
+        : dropped;
       queuePlacementBatch(
         scopeId,
         folderId,
@@ -6207,21 +6688,7 @@ export default function FilesView({
         saveGeneration,
         dragNodes.map((node, nodeIndex) => ({
           entry: node.entry,
-          placement:
-            movedRootPlacements?.[nodeIndex] ??
-            {
-              ...node.startPlacement,
-              x: clamp(
-                node.startPlacement.x + deltaX,
-                0,
-                MAX_LOGICAL_COORDINATE,
-              ),
-              y: clamp(
-                node.startPlacement.y + deltaY,
-                0,
-                MAX_LOGICAL_COORDINATE,
-              ),
-            },
+          placement: { ...dropped[nodeIndex], ...spots[nodeIndex] },
         })),
       );
     };
@@ -6999,11 +7466,12 @@ export default function FilesView({
       return;
     }
     event.preventDefault();
+    // 옆으로 펼친 메뉴 안에 있으면 그 안에서만 돈다.
+    const menu =
+      document.activeElement?.closest('[role="menu"]') ?? event.currentTarget;
     const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(
-        '[role="menuitem"]:not([disabled])',
-      ),
-    );
+      menu.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])'),
+    ).filter((item) => item.closest('[role="menu"]') === menu);
     if (!items.length) return;
     const currentIndex = items.indexOf(document.activeElement as HTMLElement);
     let nextIndex = currentIndex;
@@ -7735,9 +8203,15 @@ export default function FilesView({
     // 라벨 필터(#16 C-7) — 폴더 창에서만. 숨긴 항목은 자리(저장된 위치)를 비워 둘 뿐
     // 옮기지 않고, 끌어 고르기·키보드 이동·범위 선택에도 걸리지 않는다.
     const scopeItem = isRoot ? null : scopeWindow(scopeId);
-    const visibleEntries = scopeItem
-      ? windowVisibleEntries(scopeItem)
-      : data.entries;
+    const visibleEntries = shownEntries(scopeId);
+    // 정렬했거나 자세히 보는 중이면 그 순서대로, 아니면 함께 쓰는 자리에 그린다(#56·#57).
+    const arrangement = arrangements.get(scopeId);
+    const columns = arrangement?.columns ?? null;
+    // 바탕화면의 칸에 다 놓지 못하면 아래로 이어지고, 그때만 스크롤한다.
+    const rootOverflows =
+      isRoot &&
+      arrangement !== undefined &&
+      arrangement.height > rootDesktopBounds.height;
     const visibleKeys = scopeItem?.labelFilter
       ? new Set(visibleEntries.map((entry) => entry.layoutKey))
       : null;
@@ -7750,11 +8224,21 @@ export default function FilesView({
       <div
         className={`${styles.iconCanvas} ${
           isRoot ? styles.rootCanvas : styles.windowCanvas
+        } ${columns ? styles.detailsCanvas : ""} ${
+          rootOverflows ? styles.rootScrolls : ""
         } ${dragOverScope === scopeId ? styles.dropActive : ""} ${
           dropTargetKey === `canvas:${scopeId}` ? styles.moveTargetCanvas : ""
         }`}
         data-canvas-scope={scopeId}
         data-canvas-folder={scopeFolderId(scopeId)}
+        style={
+          columns
+            ? ({
+                "--detail-columns": detailTemplate(columns),
+                "--detail-width": `${columnsWidth(columns)}px`,
+              } as CSSProperties)
+            : undefined
+        }
         onClick={() => {
           if (suppressedCanvasClickRef.current.delete(scopeId)) return;
           keyboardSelectionRef.current = null;
@@ -7789,6 +8273,22 @@ export default function FilesView({
         aria-label={isRoot ? t("공유 바탕화면") : t("폴더 내용")}
         aria-busy={data.loading}
       >
+        {columns && scopeItem && (
+          <DetailsHeader
+            t={t}
+            columns={columns}
+            order={scopeItem.view.rows}
+            onSort={(key) =>
+              changeView(
+                scopeId,
+                withOrder(
+                  scopeItem.view,
+                  pressSortKey(scopeItem.view.rows, key),
+                ),
+              )
+            }
+          />
+        )}
         <div
           ref={isRoot ? rootCanvasRef : setCanvasRef}
           className={styles.iconPlane}
@@ -7800,31 +8300,38 @@ export default function FilesView({
             isRoot ? "ArrowLeft ArrowRight ArrowUp ArrowDown" : undefined
           }
           style={
-            dimensions
-              ? { width: dimensions.width, height: dimensions.height }
-              : { width: "100%", height: "100%" }
+            columns && dimensions
+              ? { height: dimensions.height + DETAILS_FREE_HEIGHT }
+              : dimensions
+                ? { width: dimensions.width, height: dimensions.height }
+                : {
+                    width: "100%",
+                    height: rootOverflows ? arrangement.height : "100%",
+                  }
           }
           onPointerDown={(event) =>
             startSelectionRectangle(event, scopeId, visibleEntries)
           }
           onKeyDown={(event) => {
             if (isRoot) {
-              moveRootPlaneSelectionWithKeyboard(event, data.entries);
+              moveRootPlaneSelectionWithKeyboard(event, visibleEntries);
             }
           }}
         >
-          {data.entries.map((entry, index) => {
+          {(arrangement?.entries ?? data.entries).map((entry, index) => {
           if (visibleKeys && !visibleKeys.has(entry.layoutKey)) return null;
-          const position = placementFor(scopeId, entry, index);
+          const position = boxFor(scopeId, entry, index);
           const key = `${scopeId}:${entry.layoutKey}`;
           const moving = movingEntryIdsRef.current.has(entry.id);
           const active =
             selected?.scopeId === scopeId &&
             selected.layoutKeys.includes(entry.layoutKey);
-          const style = {
-            left: position.x,
-            top: position.y,
-          } as CSSProperties;
+          const style = (
+            columns
+              ? { top: position.y }
+              : { left: position.x, top: position.y }
+          ) as CSSProperties;
+          const cellsId = `cells-${scopeId}-${entry.layoutKey}`;
           const isNew = isNewEntry(entry, newBaseline, ownUploads);
           const newCount =
             entry.isFolder && newBadges
@@ -7843,8 +8350,8 @@ export default function FilesView({
             <div
               key={entry.layoutKey}
               className={`${styles.desktopIcon} ${
-                active ? styles.iconSelected : ""
-              } ${
+                columns ? styles.detailRow : ""
+              } ${active ? styles.iconSelected : ""} ${
                 savingPositions.has(key) || moving ? styles.iconSaving : ""
               } ${draggingKeys.has(key) ? styles.iconDragging : ""} ${
                 entry.isFolder &&
@@ -7876,6 +8383,7 @@ export default function FilesView({
                 }`}
                 aria-pressed={active}
                 aria-busy={savingPositions.has(key) || moving}
+                aria-describedby={columns ? cellsId : undefined}
                 data-entry-id={entry.id}
                 disabled={moving}
                 onPointerDown={(event) =>
@@ -7892,6 +8400,7 @@ export default function FilesView({
                       visibleEntries,
                       entry.layoutKey,
                       event.ctrlKey || event.metaKey,
+                      event.shiftKey,
                     );
                     const sidePreviewOpened = syncFolderSidePreview(
                       scopeId,
@@ -7926,10 +8435,13 @@ export default function FilesView({
                   handleEntryShortcut(event, scopeId, entry);
                 }}
               >
+                <span
+                  className={columns ? styles.detailName : styles.iconLabel}
+                >
                 <span className={styles.iconGlyph}>
                   <EntryThumbnail
                     entry={entry}
-                    size={54}
+                    size={columns ? 20 : 54}
                     folderColor={
                       entry.isFolder
                         ? (folderColors[entry.layoutKey] ?? null)
@@ -7957,6 +8469,17 @@ export default function FilesView({
                   )}
                 </span>
                 <span className={styles.iconName}>{entry.name}</span>
+                </span>
+                {columns && (
+                  <DetailCells
+                    id={cellsId}
+                    t={t}
+                    entry={entry}
+                    columns={columns}
+                    uploader={uploaderName(data, entry)}
+                    formatSize={formatSize}
+                  />
+                )}
               </button>
               {!entry.isFolder && (
                 <button
@@ -8044,6 +8567,16 @@ export default function FilesView({
       </div>
     );
   }
+
+  const renderViewMenu = (scopeId: string) => (
+    <ViewMenu
+      t={t}
+      view={viewOf(scopeId)}
+      onChange={(view) => changeView(scopeId, view)}
+      onOpenDetails={scopeId === ROOT_SCOPE ? openDesktopDetails : undefined}
+      layout={sharedLayoutActions(scopeId)}
+    />
+  );
 
   const contextMenuBatch = contextMenu?.entry
     ? selectedBatch(contextMenu.scopeId, contextMenu.entry)
@@ -8545,6 +9078,21 @@ export default function FilesView({
                 />
                 <button type="submit">{t("검색")}</button>
               </form>
+              <button
+                type="button"
+                className={styles.toolbarAction}
+                data-view-menu-button={item.id}
+                aria-haspopup="menu"
+                aria-expanded={
+                  contextMenu?.viewOnly === true &&
+                  contextMenu.scopeId === item.id
+                }
+                onClick={(event) =>
+                  toggleViewMenu(item.id, event.currentTarget)
+                }
+              >
+                {t("보기·정렬")}
+              </button>
               {allowUpload && (
                 <button
                   type="button"
@@ -8734,6 +9282,12 @@ export default function FilesView({
             <footer className={styles.windowStatus}>
               <span>
                 {t("{count}개 항목", { count: shownCount })}
+                {/* 정렬해서 보는 중이면 함께 쓰는 자리가 아니라는 것이 늘 보이게 한다(#56). */}
+                {!item.view.details && item.view.icons
+                  ? ` · ${t(SORT_LABELS[item.view.icons.key])} ${
+                      item.view.icons.descending ? "▼" : "▲"
+                    }`
+                  : ""}
               </span>
               {chosen.length > 0 ? (
                 <span className={styles.selectedMeta}>
@@ -10153,13 +10707,17 @@ export default function FilesView({
       {contextMenu && (
         <div
           ref={contextMenuRef}
-          className={styles.contextMenu}
+          className={`${styles.contextMenu} ${
+            contextMenu.viewOnly ? styles.viewMenu : ""
+          }`}
           style={{ left: contextMenu.x, top: contextMenu.y }}
           role="menu"
           aria-label={
             contextMenu.entry
               ? t("{name} 메뉴", { name: contextMenu.entry.name })
-              : t("바탕화면 메뉴")
+              : contextMenu.viewOnly
+                ? t("보기·정렬")
+                : t("바탕화면 메뉴")
           }
           onContextMenu={(event) => event.preventDefault()}
           onKeyDown={handleContextMenuKeyDown}
@@ -10453,8 +11011,14 @@ export default function FilesView({
                 {t("속성")}
               </MenuButton>
             </>
+          ) : contextMenu.viewOnly ? (
+            renderViewMenu(contextMenu.scopeId)
           ) : (
             <>
+              <SubMenu label={t("보기·정렬")}>
+                {renderViewMenu(contextMenu.scopeId)}
+              </SubMenu>
+              <div className={styles.menuSeparator} />
               {allowUpload && (
                 <>
                   <MenuButton
@@ -10605,6 +11169,21 @@ export default function FilesView({
                         }`
                       : t("기록 없음")}
                 </dd>
+                {/* 올린 사람 기록이 없어도 저장소에 생긴 때는 안다(#55). */}
+                {!properties.data?.uploadedAt && properties.entry.createdAt && (
+                  <>
+                    <dt>{t("올린 날짜")}</dt>
+                    <dd>{formatDate(properties.entry.createdAt, dateLocale)}</dd>
+                  </>
+                )}
+                {mediaFacts(
+                  properties.data?.entry.media ?? properties.entry.media,
+                ).map(([label, value]) => (
+                  <Fragment key={label}>
+                    <dt>{t(label)}</dt>
+                    <dd>{value}</dd>
+                  </Fragment>
+                ))}
                 {/* 내려받기 기록은 관리자에게만 온다 — 없으면 줄째로 감춘다. */}
                 {properties.data?.downloads && (
                   <>
@@ -11389,16 +11968,22 @@ export default function FilesView({
       )}
 
       {notice && (
-        <button
-          type="button"
-          className={styles.toast}
-          aria-live="polite"
-          onClick={() => setNotice(null)}
-        >
-          <span aria-hidden="true">◆</span>
-          {/* 서버가 준 한국어 오류 문구도 사전에 있으면 번역돼 나간다. */}
-          {t(notice)}
-        </button>
+        <div className={styles.toast} aria-live="polite">
+          <button type="button" onClick={() => setNotice(null)}>
+            <span aria-hidden="true">◆</span>
+            {/* 서버가 준 한국어 오류 문구도 사전에 있으면 번역돼 나간다. */}
+            {t(notice)}
+          </button>
+          {layoutUndo?.notice === notice && (
+            <button
+              type="button"
+              className={styles.toastAction}
+              onClick={undoLayout}
+            >
+              {t("되돌리기")}
+            </button>
+          )}
+        </div>
       )}
 
       {/* 동시 다운로드 목록(#103) — 브라우저 다운로드 목록처럼 우하단에 뜬다. */}
