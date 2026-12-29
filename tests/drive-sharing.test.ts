@@ -695,42 +695,38 @@ test("Drive 어댑터가 직접 권한과 알림 기본값을 지킨다", async 
     if (url === "https://oauth2.googleapis.com/token") {
       return Response.json({ access_token: "test-token", expires_in: 3600 });
     }
-    if (url.includes("/drive/v3/files?") && method === "GET") {
+    // 상태 파일은 버전(ETag)까지 한 번에 받으려고 v2로 찾는다(#50).
+    if (url.includes("/drive/v2/files?") && method === "GET") {
       const query = new URL(url).searchParams.get("q") ?? "";
       if (query === "trashed=true") {
+        const trashed = (id: string, title: string, parent: string, etag: string) => ({
+          id,
+          title,
+          mimeType: "text/plain",
+          parents: [{ id: parent }],
+          etag,
+          explicitlyTrashed: true,
+        });
         return Response.json({
-          files: [
-            {
-              id: "trashed-inside",
-              name: "inside.txt",
-              mimeType: "text/plain",
-              parents: ["root-folder"],
-              trashed: true,
-              explicitlyTrashed: true,
-            },
-            {
-              id: "trashed-outside",
-              name: "outside.txt",
-              mimeType: "text/plain",
-              parents: ["outside-parent"],
-              trashed: true,
-              explicitlyTrashed: true,
-            },
-            ...(!secondTrashDeleted
-              ? [
-                  {
-                    id: "trashed-second",
-                    name: "second.txt",
-                    mimeType: "text/plain",
-                    parents: ["root-folder"],
-                    trashed: true,
-                    explicitlyTrashed: true,
-                  },
-                ]
-              : []),
+          items: [
+            trashed("trashed-inside", "inside.txt", "root-folder", trashEtag),
+            trashed("trashed-outside", "outside.txt", "outside-parent", '"outside-etag"'),
+            ...(secondTrashDeleted
+              ? []
+              : [trashed("trashed-second", "second.txt", "root-folder", '"trash-second-etag"')]),
           ],
         });
       }
+      const name = query.match(/title='([^']+)'/)?.[1] ?? "";
+      const file = stateFiles.get(name);
+      return Response.json({
+        items: file
+          ? [{ id: file.id, createdDate: file.createdTime, etag: '"state-etag-1"' }]
+          : [],
+      });
+    }
+    if (url.includes("/drive/v3/files?") && method === "GET") {
+      const query = new URL(url).searchParams.get("q") ?? "";
       if (query.includes("name='.sharedesk'")) {
         stateDirLookup++;
         if (stateDirLookup === 1) return Response.json({ files: [] });

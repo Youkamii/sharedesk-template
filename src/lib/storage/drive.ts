@@ -29,6 +29,7 @@ import {
   type OfficePreviewImport,
 } from "@/lib/preview";
 import { createOfficePreviewFallback } from "@/lib/office-preview-fallback";
+import { processShared } from "@/lib/process-shared";
 import { currentSpaceFolderId } from "@/lib/space-store";
 
 // Google Drive v3 REST 어댑터 — googleapis 패키지 없이 fetch만 사용.
@@ -79,10 +80,14 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-let cachedToken: { token: string; exp: number } | null = null;
+const tokenCache = processShared("drive-token", () => ({
+  current: null as { token: string; exp: number } | null,
+}));
 
 async function accessToken(): Promise<string> {
-  if (cachedToken && Date.now() < cachedToken.exp) return cachedToken.token;
+  if (tokenCache.current && Date.now() < tokenCache.current.exp) {
+    return tokenCache.current.token;
+  }
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
@@ -112,11 +117,11 @@ async function accessToken(): Promise<string> {
     access_token: string;
     expires_in: number;
   };
-  cachedToken = {
+  tokenCache.current = {
     token: body.access_token,
     exp: Date.now() + (body.expires_in - 60) * 1000,
   };
-  return cachedToken.token;
+  return tokenCache.current.token;
 }
 
 function rootFolderId(): string {
@@ -157,16 +162,19 @@ const MAX_ANCESTOR_HOPS = 32;
 // 명단이 곧 접근 권한이라 사용자가 읽거나 고칠 수 있으면 안 된다.
 // 멀티 데스크(#12): 상태 폴더·파일 id 캐시를 스페이스별로 가른다. 전역
 // 하나로 두면 A 스페이스의 .sharedesk id가 B 요청에 새어 남의 명단을 읽는다.
-// 스페이스 루트(folderId)를 키로 쓴다 — 기본 데스크는 "".
+// 루트 폴더(스페이스면 그 folderId)를 키로 쓴다.
 interface StateCache {
   dirId: string | null;
   dirPromise: Promise<string> | null;
   fileIds: Map<string, string>;
 }
-const stateCaches = new Map<string, StateCache>();
+const stateCaches = processShared(
+  "drive-state",
+  () => new Map<string, StateCache>(),
+);
 
 function stateCache(): StateCache {
-  const key = currentSpaceFolderId() ?? "";
+  const key = rootFolderId();
   let cache = stateCaches.get(key);
   if (!cache) {
     cache = { dirId: null, dirPromise: null, fileIds: new Map() };
@@ -346,32 +354,51 @@ async function ensureStateDir(): Promise<string> {
   }
 }
 
-async function findStateFile(name: string): Promise<string | null> {
+// v2 files.list를 끝까지 읽는다. v3와 달리 항목마다 버전(ETag)을 함께 준다.
+async function listV2<T>(q: string, itemFields: string): Promise<T[]> {
+  const items: T[] = [];
+  let pageToken: string | undefined;
+  do {
+    const params = new URLSearchParams({
+      q,
+      fields: `nextPageToken,items(${itemFields})`,
+      maxResults: "1000",
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+    const body = (await (
+      await driveFetch(`${V2_API}/files?${params}`)
+    ).json()) as { items: T[]; nextPageToken?: string };
+    items.push(...body.items);
+    pageToken = body.nextPageToken;
+  } while (pageToken);
+  return items;
+}
+
+// 상태 파일을 이름으로 찾는다. 처음 찾을 때는 버전(ETag)도 함께 받아, 이어지는 읽기가 버전을 따로
+// 묻는 왕복을 줄인다(#50). 이미 위치를 아는 파일의 버전은 여기서 알 수 없다(null).
+async function locateStateFile(
+  name: string,
+): Promise<{ id: string; etag: string | null } | null> {
   const cached = stateCache().fileIds.get(name);
-  if (cached) return cached;
+  if (cached) return { id: cached, etag: null };
   const dir = await ensureStateDir();
-  const params = new URLSearchParams({
-    q: `'${dir}' in parents and name='${escapeQuery(name)}' and trashed=false`,
-    fields: "files(id,createdTime)",
-    pageSize: "1000",
-  });
-  const found = (await (await driveFetch(`${API}/files?${params}`)).json()) as {
-    files: Array<{ id: string; createdTime?: string }>;
-  };
-  found.files.sort(
-    (a, b) =>
-      (a.createdTime ?? "").localeCompare(b.createdTime ?? "") ||
-      a.id.localeCompare(b.id),
+  const items = await listV2<{ id: string; etag?: string }>(
+    `'${dir}' in parents and title='${escapeQuery(name)}' and trashed=false`,
+    "id,etag",
   );
-  if (found.files.length > 1) {
+  if (items.length > 1) {
     throw new StorageError(
       "UPSTREAM",
       `${name} 상태 파일이 여러 개라 안전하게 선택할 수 없습니다`,
     );
   }
-  const id = found.files[0]?.id ?? null;
-  if (id) stateCache().fileIds.set(name, id);
-  return id;
+  if (!items[0]) return null;
+  stateCache().fileIds.set(name, items[0].id);
+  return { id: items[0].id, etag: items[0].etag ?? null };
+}
+
+async function findStateFile(name: string): Promise<string | null> {
+  return (await locateStateFile(name))?.id ?? null;
 }
 
 async function createStateFile(
@@ -1062,6 +1089,10 @@ export class DriveAdapter implements StorageAdapter {
     return toEntry(file, id === ROOT_ID ? ROOT_ID : real);
   }
 
+  layoutKeyOf(folderId: string): string {
+    return `drive:${resolveId(folderId)}`;
+  }
+
   async isRoot(id: string): Promise<boolean> {
     return resolveId(id) === rootFolderId();
   }
@@ -1089,28 +1120,12 @@ export class DriveAdapter implements StorageAdapter {
     return entries;
   }
 
-  // 경계를 확인하지 않은 날것의 목록 — list()만 부른다.
-  private async listChildren(folder: string): Promise<DriveFileV2[]> {
-    // v2 files.list — 항목별 ETag를 왕복 추가 없이 받기 위해서다 (이동 OCC에 필요).
-    const files: DriveFileV2[] = [];
-    let pageToken: string | undefined;
-    do {
-      const params = new URLSearchParams({
-        q: `'${folder}' in parents and trashed=false`,
-        fields:
-          "nextPageToken,items(id,title,mimeType,fileSize,modifiedDate,etag,thumbnailLink)",
-        maxResults: "1000",
-      });
-      if (pageToken) params.set("pageToken", pageToken);
-      const res = await driveFetch(`${V2_API}/files?${params}`);
-      const body = (await res.json()) as {
-        items: DriveFileV2[];
-        nextPageToken?: string;
-      };
-      files.push(...body.items);
-      pageToken = body.nextPageToken;
-    } while (pageToken);
-    return files;
+  // 경계를 확인하지 않은 날것의 목록 — list()만 부른다. 버전은 이동 OCC에 필요하다.
+  private listChildren(folder: string): Promise<DriveFileV2[]> {
+    return listV2(
+      `'${folder}' in parents and trashed=false`,
+      "id,title,mimeType,fileSize,modifiedDate,etag,thumbnailLink",
+    );
   }
 
   async getStorageUsage(): Promise<StorageUsage> {
@@ -1414,72 +1429,67 @@ export class DriveAdapter implements StorageAdapter {
   // trashed=true로 조회되므로 explicitlyTrashed로 최상위 항목만 남긴다.
 
   async listTrash(): Promise<TrashEntry[]> {
-    const files: Array<
-      DriveFile & {
-        parents?: string[];
-        trashed?: boolean;
-        trashedTime?: string;
-        explicitlyTrashed?: boolean;
-      }
-    > = [];
-    let pageToken: string | undefined;
-    do {
-      const params = new URLSearchParams({
-        q: "trashed=true",
-        fields:
-          "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,trashed,trashedTime,explicitlyTrashed)",
-        pageSize: "1000",
-      });
-      if (pageToken) params.set("pageToken", pageToken);
-      const res = await driveFetch(`${API}/files?${params}`);
-      const body = (await res.json()) as {
-        files: typeof files;
-        nextPageToken?: string;
-      };
-      files.push(...body.files);
-      pageToken = body.nextPageToken;
-    } while (pageToken);
-    const insideRoot: typeof files = [];
-    for (const file of files) {
-      if (file.explicitlyTrashed === false || file.name.startsWith(".")) {
-        continue;
-      }
-      try {
-        await assertInsideRoot(file.id, file, { allowTrashed: true });
-        insideRoot.push(file);
-      } catch (error) {
-        if (!(error instanceof StorageError && error.code === "NOT_FOUND")) {
-          throw error;
+    // 버전과 부모를 목록에서 함께 받고, 경계는 파일마다가 아니라 버린 자리(폴더)마다 한 번
+    // 확인한다. 하나씩 따로 물으면 열몇 개만 있어도 여는 데 20초가 걸린다(#50).
+    const files = (
+      await listV2<
+        DriveFileV2 & {
+          parents?: Array<{ id: string }>;
+          explicitlyTrashed?: boolean;
+          trashedDate?: string;
         }
-      }
-    }
-    const entries = await mapWithConcurrency(
-      insideRoot,
+      >(
+        "trashed=true",
+        "id,title,mimeType,fileSize,modifiedDate,etag,parents(id),explicitlyTrashed,trashedDate",
+      )
+    ).filter(
+      (file) => file.explicitlyTrashed !== false && !file.title.startsWith("."),
+    );
+    const placeOf = (file: (typeof files)[number]) =>
+      file.parents?.[0]?.id ?? "";
+    const insidePlaces = new Set<string>();
+    await mapWithConcurrency(
+      [...new Map(files.map((file) => [placeOf(file), file])).values()],
       TRASH_CONCURRENCY,
-      async (file): Promise<TrashEntry> => {
-        const versionResponse = await driveFetch(
-          `${V2_API}/files/${file.id}?fields=etag`,
-        );
-        const version = ((await versionResponse.json()) as { etag?: string })
-          .etag;
-        if (!version) {
+      async (file) => {
+        try {
+          await assertInsideRoot(
+            file.id,
+            {
+              id: file.id,
+              name: file.title,
+              parents: file.parents?.map((parent) => parent.id),
+              trashed: true,
+            },
+            { allowTrashed: true, reading: true },
+          );
+          insidePlaces.add(placeOf(file));
+        } catch (error) {
+          // 공유 폴더 밖에서 버린 것은 보여 주지 않는다.
+          if (!(error instanceof StorageError && error.code === "NOT_FOUND")) {
+            throw error;
+          }
+        }
+      },
+    );
+    return files
+      .filter((file) => insidePlaces.has(placeOf(file)))
+      .map((file): TrashEntry => {
+        if (!file.etag) {
           throw new StorageError(
             "UPSTREAM",
             "휴지통 항목의 버전을 확인하지 못했습니다",
           );
         }
         return {
-          ...toEntry(file),
-          version,
-          // trashedTime은 공유 드라이브 전용이라 개인 드라이브에서는 null이다.
+          ...toEntryV2(file),
+          version: file.etag,
+          // trashedDate는 공유 드라이브 전용이라 개인 드라이브에서는 null이다.
           // UI는 null이면 시각 없이 "보관 중"으로만 표시한다.
-          trashedAt: file.trashedTime ?? null,
+          trashedAt: file.trashedDate ?? null,
         };
-      },
-    );
-    return entries.sort((a, b) =>
-      (b.trashedAt ?? "").localeCompare(a.trashedAt ?? ""),
-    );
+      })
+      .sort((a, b) => (b.trashedAt ?? "").localeCompare(a.trashedAt ?? ""));
   }
 
   // 복원·완전삭제 대상이 "사용자가 직접 버린 최상위 휴지통 항목"인지 확인한다.
@@ -2087,44 +2097,50 @@ export class DriveAdapter implements StorageAdapter {
     hint?: { version: string; value: T },
   ): Promise<StateRead<T>> {
     const clean = assertValidName(name);
-    let id = await findStateFile(clean);
-    if (!id) return { value: null, version: null };
+    let found = await locateStateFile(clean);
+    if (!found) return { value: null, version: null };
     let result: StateRead<T>;
-    const read = async (fileId: string): Promise<StateRead<T>> => {
+    const read = async ({
+      id: fileId,
+      etag: knownEtag,
+    }: NonNullable<typeof found>): Promise<StateRead<T>> => {
       // Drive v3의 media 응답에는 ETag가 없다. v2 파일 메타데이터의 ETag를 먼저
       // 읽은 뒤 본문을 읽으면, 그 사이 쓰기가 끼어도 이후 If-Match가 안전하게 실패한다.
-      const metadata = await driveFetch(
-        `${V2_API}/files/${fileId}?fields=etag`,
-      );
-      const body = (await metadata.json()) as { etag?: string };
-      if (!body.etag) {
+      const etag =
+        knownEtag ??
+        (
+          (await (
+            await driveFetch(`${V2_API}/files/${fileId}?fields=etag`)
+          ).json()) as { etag?: string }
+        ).etag;
+      if (!etag) {
         throw new StorageError(
           "UPSTREAM",
           "구글 드라이브가 상태 파일 버전을 보내지 않았습니다",
         );
       }
       // 호출자가 이미 이 버전의 값을 들고 있으면 본문 다운로드를 생략한다.
-      if (hint && hint.version === body.etag) {
-        return { value: hint.value, version: body.etag };
+      if (hint && hint.version === etag) {
+        return { value: hint.value, version: etag };
       }
       const response = await driveFetch(`${API}/files/${fileId}?alt=media`);
       try {
         return {
           value: JSON.parse(await response.text()) as T,
-          version: body.etag,
+          version: etag,
         };
       } catch {
         throw new StorageError("UPSTREAM", `${clean}이 손상되었습니다`);
       }
     };
     try {
-      result = await read(id);
+      result = await read(found);
     } catch (e) {
       if (!(e instanceof StorageError) || e.code !== "NOT_FOUND") throw e;
       forgetStateFile(clean);
-      id = await findStateFile(clean);
-      if (!id) return { value: null, version: null };
-      result = await read(id);
+      found = await locateStateFile(clean);
+      if (!found) return { value: null, version: null };
+      result = await read(found);
     }
     return result;
   }

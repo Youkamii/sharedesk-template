@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseLocale, type Locale } from "@/lib/i18n";
 import { parseNickname } from "@/lib/nickname";
+import { processShared } from "@/lib/process-shared";
 import { USER_ROLES, resolveUserRole, type UserRole } from "@/lib/roles";
 import { isValidSessionId } from "@/lib/session-token";
 import { currentSpaceFolderId, runWithSpace } from "@/lib/space-store";
@@ -227,7 +228,10 @@ interface UsersCacheBundle {
   writeChain: Promise<unknown>;
 }
 
-const cacheBundles = new Map<string, UsersCacheBundle>();
+const cacheBundles = processShared(
+  "users",
+  () => new Map<string, UsersCacheBundle>(),
+);
 
 function usersCache(): UsersCacheBundle {
   const key = currentSpaceFolderId() ?? "";

@@ -15,6 +15,9 @@ export const SEARCH_TRAVERSAL_LIMIT = 5_000;
 // still needs a hard ceiling so malformed trees cannot grow the queue forever.
 const SEARCH_SCOPE_TRAVERSAL_LIMIT = 25_000;
 
+// 폴더 목록을 동시에 몇 개까지 읽을지. Drive는 폴더 하나가 왕복 한 번이라, 하나씩 차례로
+// 읽으면 폴더 수만큼 기다린다(#50).
+export const LIST_CONCURRENCY = 6;
 const MAX_QUERY_LENGTH = 200;
 const MAX_FOLDER_ID_LENGTH = 1_024;
 
@@ -216,6 +219,7 @@ async function locateScope(
       };
       return false;
     },
+    { concurrency: LIST_CONCURRENCY },
   );
   if (outcome === "stopped") return { scope, complete: true };
   return { scope: null, complete: outcome === "complete" };
@@ -301,6 +305,7 @@ export async function searchStorage(
     searchBudget,
     options.signal,
     (entry, parent) => addResult(entry, parent.id, parent.breadcrumbs),
+    { concurrency: LIST_CONCURRENCY },
   );
   if (outcome === "truncated") truncated = true;
 

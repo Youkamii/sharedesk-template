@@ -13,6 +13,7 @@ import {
   type RecentRow,
 } from "@/lib/recent-files";
 import {
+  LIST_CONCURRENCY,
   pathFrom,
   ROOT_CRUMB,
   TraversalBudget,
@@ -28,9 +29,6 @@ import { listUsers } from "@/lib/users";
 // 최근 파일(#16 C-1)의 서버 쪽 — 내력 읽기 → 줄 만들기 → 지금 자리 찾기 →
 // 화면 이름 붙이기. 모든 저장소 접근은 호출한 요청의 스페이스 문맥 안에서
 // 일어난다(러너가 세운다) — 내력 파일도, 위치를 찾는 목록도 그 스페이스 것이다.
-
-// 폴더 목록을 동시에 몇 개까지 읽을지(drive는 폴더 하나가 왕복 한 번이다).
-const LIST_CONCURRENCY = 4;
 
 /**
  * layoutKey들의 지금 자리를 루트부터 찾는다 — 검색과 같은 순회(walkFolders:

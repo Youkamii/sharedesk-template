@@ -79,11 +79,12 @@ test("Drive 파일 API는 현재 데스크 밖 스페이스와 내부 영역을 
     const asV2 = (file: MockFile) => ({
       id: file.id, title: file.name, mimeType: file.mimeType,
       fileSize: file.size, etag: '"version-1"',
+      parents: file.parents.map((parent) => ({ id: parent })),
     });
     if (!id && method === "GET") {
       const q = url.searchParams.get("q") ?? "";
       const parent = q.match(/'([^']+)' in parents/)?.[1];
-      const name = q.match(/name='([^']+)'/)?.[1];
+      const name = q.match(/(?:name|title)='([^']+)'/)?.[1];
       const selected = [...files.values()].filter((file) =>
         (!parent || file.parents.includes(parent)) &&
         (!name || file.name === name) &&
@@ -151,6 +152,21 @@ test("Drive 파일 API는 현재 데스크 밖 스페이스와 내부 영역을 
       assert.deepEqual(result.fileIds, []);
     });
     assert.equal(requests.some(({ method }) => method === "PATCH" || method === "DELETE"), false);
+  });
+
+  await t.test("휴지통은 여러 개가 들어 있어도 파일마다 되묻지 않는다 (#50)", async () => {
+    add("bulk", "묶음", "base-root", true);
+    for (let i = 0; i < 20; i++) add(`bulk-${i}`, `사진${i}.jpg`, "bulk", false, true);
+    const before = requests.length;
+    await runWithSpace(null, async () => {
+      const entries = await adapter.listTrash();
+      assert.equal(entries.length, 21);
+      assert.ok(entries.every((entry) => entry.version === '"version-1"'));
+    });
+    const asked = requests.slice(before).map(({ url }) => url.pathname);
+    assert.equal(asked.filter((path) => /\/files\/bulk-/.test(path)).length, 0);
+    assert.equal(asked.filter((path) => path.endsWith("/files/bulk")).length, 1);
+    for (const id of [...files.keys()]) if (id.startsWith("bulk")) files.delete(id);
   });
 
   await t.test("정상 파일과 자기 스페이스는 유지하고 기본·다른 스페이스는 격리한다", async () => {

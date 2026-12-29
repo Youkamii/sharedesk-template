@@ -531,6 +531,30 @@ async function saveAfterResponse(saving: Promise<unknown>): Promise<void> {
   }
 }
 
+// 폴더·목록·저장된 배치를 되도록 함께 읽는다(#50). 폴더 id가 다시 쓰이는 local은 폴더의
+// 실체부터 확인한 뒤 나머지를 읽어야 한다. 배치를 못 읽은 것은 부른 쪽이 따로 다룬다.
+async function readFolder(adapter: StorageAdapter, folderId: string) {
+  const readStored = (layoutKey: string) =>
+    readFileVersioned(adapter, stateFileName(layoutKey), layoutKey).catch(
+      (error: unknown) => ({ error }),
+    );
+  const knownKey = adapter.layoutKeyOf?.(folderId);
+  if (knownKey) {
+    const [folder, entries, stored] = await Promise.all([
+      getFolder(adapter, folderId),
+      adapter.list(folderId),
+      readStored(knownKey),
+    ]);
+    return { folder, entries, stored };
+  }
+  const folder = await getFolder(adapter, folderId);
+  const [entries, stored] = await Promise.all([
+    adapter.list(folderId),
+    readStored(folder.layoutKey),
+  ]);
+  return { folder, entries, stored };
+}
+
 // list와 folderIdentity를 한 흐름에서 읽고 앞뒤 identity를 검증한다. local 경로가
 // 조회 도중 재사용되면 옛 entries를 버리고 전체 목록부터 다시 읽는다.
 export async function getFolderListingWithLayout(
@@ -539,16 +563,7 @@ export async function getFolderListingWithLayout(
   assertId(folderId);
   const adapter = getAdapter();
   for (let attempt = 0; attempt < MAX_FOLDER_LIST_ATTEMPTS; attempt++) {
-    const folder = await getFolder(adapter, folderId);
-    // 목록과 저장된 배치를 함께 읽는다(#50). 배치를 못 읽은 것은 아래에서 따로 다룬다.
-    const [entries, stored] = await Promise.all([
-      adapter.list(folderId),
-      readFileVersioned(
-        adapter,
-        stateFileName(folder.layoutKey),
-        folder.layoutKey,
-      ).catch((error: unknown) => ({ error })),
-    ]);
+    const { folder, entries, stored } = await readFolder(adapter, folderId);
     try {
       await assertCurrentFolderIdentity(adapter, folderId, folder.layoutKey);
       if ("error" in stored) throw stored.error;
@@ -687,7 +702,9 @@ export async function updateLayout(
         expectedFolderIdentity,
       );
 
-      const items = { ...before.items };
+      // 아직 저장되지 않은 처음 배치가 있으면 같은 규칙으로 정해 함께 적는다. 옮긴 것만 적으면
+      // 뒤늦은 처음 배치가 그 빈 칸부터 채워 나머지 아이콘이 한 칸씩 밀린다.
+      const items = { ...fitLayout(before, entries).file.items };
       const updatedAt = new Date().toISOString();
       for (const { update, layoutKey } of targets) {
         items[layoutKey] = {

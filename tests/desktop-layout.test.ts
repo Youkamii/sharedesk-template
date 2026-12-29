@@ -119,6 +119,29 @@ test("데스크톱 레이아웃 소속 검증과 동시성", async (t) => {
       );
     });
 
+    await t.test("처음 배치가 아직 저장되지 않았어도 옮긴 것 말고는 제자리다 (#50)", async () => {
+      const names = ["a.txt", "b.txt", "c.txt"];
+      const shown = await makeFolder("first-shown", names);
+      const expected = await getLayoutSnapshotForEntries(shown.folder.id, shown.entries);
+      // 같은 파일이 든 폴더를 막 열어 자리를 받았지만, 저장은 다른 서버가 아직 하고 있다.
+      const { folder, entries } = await makeFolder("first-pending", names);
+      const moved = await updateLayout(
+        folder.id,
+        [{ entryId: entries[0].id, expectedVersion: 1, x: 700, y: 600 }],
+        "member",
+        folder.layoutKey,
+      );
+      assert.deepEqual(moved.positions[entries[0].layoutKey], { x: 700, y: 600, version: 2 });
+      for (const index of [1, 2]) {
+        assert.deepEqual(
+          moved.positions[entries[index].layoutKey],
+          expected.positions[shown.entries[index].layoutKey],
+        );
+      }
+      // 뒤늦게 온 처음 배치는 바꿀 것이 없다.
+      assert.deepEqual(await getLayoutSnapshotForEntries(folder.id, entries), moved);
+    });
+
     await t.test("현재 폴더의 직속 항목만 한 번의 목록 조회로 변경한다", async () => {
       const current = await makeFolder("membership-current", ["inside.txt"]);
       const other = await makeFolder("membership-other", ["outside.txt"]);

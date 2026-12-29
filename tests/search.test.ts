@@ -13,7 +13,7 @@ import {
   type Entry,
   type StorageErrorCode,
 } from "@/lib/storage/types";
-import { searchStorage } from "@/lib/search";
+import { LIST_CONCURRENCY, searchStorage } from "@/lib/search";
 
 Object.assign(globalThis, { AsyncLocalStorage });
 
@@ -182,6 +182,27 @@ test("검색 helper는 결과 수와 탐색량을 제한하고 취소 신호를 
   await rejectsWithCode(
     searchStorage("match", "one", adapter),
     "BAD_ID",
+  );
+});
+
+test("검색은 폴더를 여러 개씩 함께 읽되 결과 순서는 그대로다 (#50)", async () => {
+  const folders = Array.from({ length: 10 }, (_, i) => entry(`f${i}`, `폴더${i}`, true));
+  let reading = 0;
+  let most = 0;
+  const found = await searchStorage("메모", ROOT_ID, {
+    async list(folderId) {
+      reading += 1;
+      most = Math.max(most, reading);
+      // 뒤 폴더가 먼저 답해도 앞 폴더의 결과가 앞에 온다.
+      await new Promise((resolve) => setTimeout(resolve, folderId === "f0" ? 20 : 1));
+      reading -= 1;
+      return folderId === ROOT_ID ? folders : [entry(`m-${folderId}`, `메모 ${folderId}`)];
+    },
+  });
+  assert.equal(most, LIST_CONCURRENCY);
+  assert.deepEqual(
+    found.results.map((result) => result.parentId),
+    folders.map((folder) => folder.id),
   );
 });
 
