@@ -19,6 +19,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useRouter } from "next/navigation";
+import { flushSync } from "react-dom";
 import {
   classifyMoveFailure,
   confirmedMoveEntries,
@@ -1062,6 +1063,7 @@ export default function FilesView({
   const [iconColumns, setIconColumns] = useState<
     Readonly<Record<string, number>>
   >({});
+  const iconColumnsRef = useRef(iconColumns);
   // 함께 쓰는 자리를 한꺼번에 저장하고 있는 폴더들.
   const sharedSavesRef = useRef(new Set<string>());
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -1356,6 +1358,7 @@ export default function FilesView({
   rootDataRef.current = rootData;
   windowsRef.current = deskWindows;
   desktopViewRef.current = desktopView;
+  iconColumnsRef.current = iconColumns;
   previewWindowRef.current = previewWindow;
   folderNoteWindowRef.current = folderNoteWindow;
   transientPositionsRef.current = transientPositions;
@@ -1450,41 +1453,71 @@ export default function FilesView({
     const measured = new Map<HTMLElement, number>();
     let pressedAt = -Infinity;
     let timer = 0;
-    const settle = () => {
-      const columnsNow = [...measured].map(
-        ([canvas, columns]) => [canvas.dataset.canvasScope!, columns] as const,
-      );
-      setIconColumns((current) =>
-        columnsNow.every(([id, columns]) => current[id] === columns)
-          ? current
-          : { ...current, ...Object.fromEntries(columnsNow) },
-      );
-      // 한 줄 개수가 바뀌어 밀려나도 고른 것은 보이게 한다.
-      window.requestAnimationFrame(() => {
-        for (const canvas of measured.keys()) {
-          canvas
-            .querySelector('[data-entry-id][aria-pressed="true"]')
-            ?.scrollIntoView({ block: "nearest" });
-        }
+    // 방금 누르거나 방향키로 고른 아이콘.
+    const cursorIcon = (scopeId: string, canvas: HTMLElement) => {
+      const cursor = keyboardSelectionRef.current;
+      const entry =
+        cursor?.scopeId === scopeId &&
+        windowsRef.current
+          .find((item) => item.id === scopeId)
+          ?.data.entries.find(
+            ({ layoutKey }) => layoutKey === cursor.state.focusLayoutKey,
+          );
+      return entry
+        ? canvas.querySelector(`[data-entry-id="${CSS.escape(entry.id)}"]`)
+            ?.parentElement
+        : null;
+    };
+    const place = (canvases: HTMLElement[]) => {
+      const changed = canvases.flatMap((canvas) => {
+        const id = canvas.dataset.canvasScope!;
+        const columns = measured.get(canvas)!;
+        if (iconColumnsRef.current[id] === columns) return [];
+        // 보이던 것만 따라간다. 화면 밖에 있던 것까지 찾아가면 보던 자리를 빼앗는다.
+        const icon = cursorIcon(id, canvas);
+        const followed =
+          icon &&
+          icon.offsetTop < canvas.scrollTop + canvas.clientHeight &&
+          icon.offsetTop + icon.offsetHeight > canvas.scrollTop
+            ? icon
+            : null;
+        return [{ id, columns, canvas, followed }];
       });
+      if (changed.length === 0) return;
+      flushSync(() =>
+        setIconColumns((current) => ({
+          ...current,
+          ...Object.fromEntries(changed.map(({ id, columns }) => [id, columns])),
+        })),
+      );
+      for (const { canvas, followed } of changed) {
+        if (!followed) continue;
+        const bottom = followed.offsetTop + followed.offsetHeight;
+        canvas.scrollTop = clamp(
+          canvas.scrollTop,
+          bottom - canvas.clientHeight,
+          followed.offsetTop,
+        );
+      }
+    };
+    const settle = () => {
+      window.clearTimeout(timer);
+      // 기다리는 사이 또 눌렀으면 그때부터 다시 기다린다.
+      const wait = pressedAt + DOUBLE_CLICK_MS - performance.now();
+      if (wait > 0) timer = window.setTimeout(settle, wait);
+      else place([...measured.keys()]);
     };
     const observer = new ResizeObserver((changes) => {
-      let moves = false;
-      let first = false;
+      const appeared: HTMLElement[] = [];
       for (const change of changes) {
         const canvas = change.target as HTMLElement;
         // 화면에서 치워진 것은 너비가 0으로 온다.
         if (canvas.clientWidth === 0) continue;
-        const columns = gridColumnsFor(canvas.clientWidth);
-        first ||= !measured.has(canvas);
-        moves ||= measured.get(canvas) !== columns;
-        measured.set(canvas, columns);
+        if (!measured.has(canvas)) appeared.push(canvas);
+        measured.set(canvas, gridColumnsFor(canvas.clientWidth));
       }
-      if (!moves) return;
-      window.clearTimeout(timer);
-      const wait = pressedAt + DOUBLE_CLICK_MS - performance.now();
-      if (first || wait <= 0) settle();
-      else timer = window.setTimeout(settle, wait);
+      place(appeared);
+      settle();
     });
     const onPress = (event: PointerEvent) => {
       // 창 모서리를 끄는 동안에는 바로바로 다시 놓는다.
@@ -2541,13 +2574,6 @@ export default function FilesView({
     return () => {
       window.cancelAnimationFrame(focusFrame);
       document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
-      // 고른 뒤 초점을 가진 채 메뉴가 사라지면 자판이 갈 곳을 잃는다. 메뉴를 연 자리로 돌려준다.
-      const { opener } = contextMenu;
-      window.requestAnimationFrame(() => {
-        if (document.activeElement === document.body && opener?.isConnected) {
-          opener.focus({ preventScroll: true });
-        }
-      });
     };
   }, [contextMenu]);
 
@@ -2951,22 +2977,39 @@ export default function FilesView({
       : (scopeWindow(scopeId)?.view ?? SHARED_VIEW);
   }
 
-  // 보는 방법을 바꾸고 이 폴더의 것으로 기억한다(#56·#57).
-  function changeView(scopeId: string, view: FolderView) {
+  // 보기·정렬은 이어서 여러 번 고르는 메뉴다. 초점을 가진 채 사라지면 자판이 갈 곳을 잃으므로,
+  // 고른 뒤 메뉴를 연 자리로 돌려준다.
+  function closeViewMenu() {
+    const opener = contextMenu?.opener;
     setContextMenu(null);
-    const chosen = selectedEntries(scopeId).at(-1);
+    if (!opener) return;
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  // 보는 방법을 바꾸고 이 폴더의 것으로 기억한다(#56·#57).
+  function storeView(scopeId: string, view: FolderView) {
     if (scopeId === ROOT_SCOPE) {
       setDesktopView(view);
       saveFolderView(viewKey(spaceSlug, ROOT_SCOPE), view);
-    } else {
-      const folderId = scopeFolderId(scopeId);
-      const opensDetails = view.details && !viewOf(scopeId).details;
-      setDeskWindows((current) =>
-        current.map((item) => (item.id === scopeId ? { ...item, view } : item)),
-      );
-      saveFolderView(viewKey(spaceSlug, folderId), view);
-      // 올린 사람은 자세히 볼 때만 받아 온다.
-      if (opensDetails) void loadDeskWindow(scopeId, folderId, true, true);
+      return;
+    }
+    setDeskWindows((current) =>
+      current.map((item) => (item.id === scopeId ? { ...item, view } : item)),
+    );
+    saveFolderView(viewKey(spaceSlug, scopeFolderId(scopeId)), view);
+  }
+
+  function changeView(scopeId: string, view: FolderView) {
+    closeViewMenu();
+    const chosen = selectedEntries(scopeId).at(-1);
+    storeView(scopeId, view);
+    // 올린 사람은 자세히 볼 때만 받아 온다.
+    if (view.details && !viewOf(scopeId).details) {
+      void loadDeskWindow(scopeId, scopeFolderId(scopeId), true, true);
     }
     // 고른 것이 새 자리에서도 보이게 하고, 고른 것이 없으면 맨 위부터 보여 준다.
     window.requestAnimationFrame(() => {
@@ -3721,16 +3764,18 @@ export default function FilesView({
   function showFolder(windowId: string, path: Crumb[]) {
     const folderId = path.at(-1)!.id;
     const remembered = rememberedFolder(folderId);
-    // 따로 정해 둔 것이 없으면, 이 창에서 봤던 폴더는 그때 보던 대로, 처음 가는 폴더는 지금 보던
-    // 방법 그대로 이어서 본다.
+    // 따로 정해 둔 것이 없으면, 이 창에서 봤던 폴더는 그때 보던 대로 본다. 처음 가는 폴더는
+    // 들어갈 때만 지금 보던 방법을 이어받는다 — 올라갈 때는 손댄 적 없는 상위 폴더다.
+    const from = scopeWindow(windowId);
     const seenViews = {
-      ...scopeWindow(windowId)?.seenViews,
+      ...from?.seenViews,
       [scopeFolderId(windowId)]: viewOf(windowId),
     };
+    const goesUp = path.length < (from?.path.length ?? 0);
     const view =
       readFolderViews()[viewKey(spaceSlug, folderId)] ??
       seenViews[folderId] ??
-      viewOf(windowId);
+      (goesUp ? SHARED_VIEW : viewOf(windowId));
     cancelScopeRequests(windowId);
     setSelected((current) =>
       current?.scopeId === windowId ? null : current,
@@ -5582,10 +5627,9 @@ export default function FilesView({
     return true;
   }
 
-  // 바탕화면은 정해진 칸 안에서, 폴더 창은 끝없는 격자에 맞춘다. 루트 폴더를 창으로 연 것도
-  // 바탕화면의 자리다.
+  // 바탕화면은 정해진 칸 안에서, 폴더 창은 끝없는 격자에 맞춘다.
   function gridCells(scopeId: string) {
-    return scopeFolderId(scopeId) === ROOT_ID
+    return scopeId === ROOT_SCOPE
       ? rootDesktopGrid(rootDesktopBounds)
       : undefined;
   }
@@ -5600,23 +5644,21 @@ export default function FilesView({
     ];
   }
 
-  function sharedSaveBusy(folderId: string): boolean {
-    return (
-      sharedSavesRef.current.has(folderId) ||
-      [...saveQueueRef.current.values()].some(
-        (node) => node.folderId === folderId,
-      )
+  // 끌어 옮긴 것을 아직 저장하고 있는가.
+  function iconSavePending(folderId: string): boolean {
+    return [...saveQueueRef.current.values()].some(
+      (node) => node.folderId === folderId,
     );
   }
 
   // 함께 쓰는 자리를 한꺼번에 저장한다(#56). 저장을 기다리지 않고 shown 자리에 먼저 그린다. 창에
   // 묶인 저장 줄(saveQueue)을 쓰지 않아, 창을 닫거나 다른 폴더로 가도 도중에 끊기지 않는다.
-  // 실제로 저장한 것을 돌려주고, 저장하지 못했으면 까닭을 알린 뒤 null을 준다.
+  // 저장하지 못했으면 까닭을 알린다. unknown은 답을 못 받아 저장됐는지 모르는 것이다.
   async function saveSharedMoves(
     { folderId, folderIdentity }: SharedFolder,
     shown: readonly SharedMove[],
     movesToSave: () => Promise<readonly SharedMove[]>,
-  ): Promise<readonly SharedMove[] | null> {
+  ): Promise<"saved" | "rejected" | "unknown"> {
     const drawn = Object.fromEntries(
       scopesShowing(folderId).flatMap((scopeId) =>
         shown.map(({ layoutKey, x, y, version }) => [
@@ -5630,9 +5672,11 @@ export default function FilesView({
     keys.forEach((key) => savingPositionKeysRef.current.add(key));
     setSavingPositions((current) => new Set([...current, ...keys]));
     setTransientPositions((current) => ({ ...current, ...drawn }));
+    let sent = false;
     try {
       const moves = await movesToSave();
       if (moves.length > 0) {
+        sent = true;
         const snapshot = await apiJson<LayoutSnapshot>(
           apiPath("/api/desktop/layout"),
           {
@@ -5654,17 +5698,17 @@ export default function FilesView({
           applySnapshotRef.current(scopeId, folderId, snapshot);
         }
       }
-      return moves;
+      return "saved";
     } catch (error) {
-      const status = (error as Error & { status?: number }).status;
-      // 한 묶음은 모두 저장되거나 하나도 저장되지 않는다. 그사이 누가 옮기거나 지웠으면 새로 읽는다.
-      if (status === 409 || status === 404) {
-        setNotice(t("그사이 다른 사람이 바꿔서 저장하지 않았습니다. 다시 해 주세요"));
-        void refreshFolderInstances(folderId);
-      } else {
-        setNotice(errorMessage(error, t("아이콘 위치를 저장하지 못했습니다")));
-      }
-      return null;
+      const status = (error as Error & { status?: number }).status ?? 0;
+      // 한 묶음은 모두 저장되거나 하나도 저장되지 않는다.
+      setNotice(
+        status === 409 || status === 404
+          ? t("그사이 다른 사람이 바꿔서 저장하지 않았습니다. 다시 해 주세요")
+          : errorMessage(error, t("아이콘 위치를 저장하지 못했습니다")),
+      );
+      if (sent) void refreshFolderInstances(folderId);
+      return sent && !(status >= 400 && status < 500) ? "unknown" : "rejected";
     } finally {
       sharedSavesRef.current.delete(folderId);
       keys.forEach((key) => savingPositionKeysRef.current.delete(key));
@@ -5690,7 +5734,7 @@ export default function FilesView({
       setNotice(t("공유 배치를 불러오지 못했습니다"));
       return false;
     }
-    if (sharedSaveBusy(folderId)) {
+    if (sharedSavesRef.current.has(folderId) || iconSavePending(folderId)) {
       setNotice(t("앞서 옮긴 자리를 저장하는 중입니다. 잠시 뒤 다시 해 주세요"));
       return false;
     }
@@ -5704,17 +5748,28 @@ export default function FilesView({
       return false;
     }
     const folder = { folderId, folderIdentity: data.folderIdentity };
-    const undo = undoOf(moves, data.positions);
-    if (!(await saveSharedMoves(folder, moves, async () => moves))) return false;
-    setLayoutUndo({ ...folder, notice, moves: undo });
+    const result = await saveSharedMoves(folder, moves, async () => moves);
+    if (result === "rejected") return false;
+    // 답을 못 받았어도 저장됐을 수 있어 되돌릴 길을 남긴다. 되돌리기는 내가 놓은 자리에 그대로
+    // 있는 것만 건드리므로, 저장되지 않았더라도 해가 없다.
+    setLayoutUndo({ ...folder, notice, moves: undoOf(moves) });
+    if (result === "unknown") return false;
     setNotice(notice, UNDO_NOTICE_MS);
     return true;
   }
 
-  function alignIcons(scopeId: string) {
-    setContextMenu(null);
+  function alignIcons(fromScopeId: string) {
+    closeViewMenu();
+    // 루트 폴더는 창으로 열었어도 바탕화면의 자리다. 이 화면 밖에 놓인 것은 바탕화면만 안다.
+    const scopeId =
+      scopeFolderId(fromScopeId) === ROOT_ID ? ROOT_SCOPE : fromScopeId;
     const data = scopeData(scopeId);
+    const cells = gridCells(scopeId);
     if (!data) return;
+    if (cells && data.entries.length > cells.length) {
+      setNotice(t("아이콘이 너무 많아 한꺼번에 놓을 수 없습니다"));
+      return;
+    }
     const aligned: Array<{ layoutKey: string; spot: Spot }> = [];
     const fixed: Spot[] = [];
     data.entries.forEach((entry, index) => {
@@ -5730,7 +5785,7 @@ export default function FilesView({
     });
     const spots = snapToGrid(
       aligned.map(({ spot }) => spot),
-      { fixed, cells: gridCells(scopeId) },
+      { fixed, cells },
     );
     void moveForEveryone(
       scopeId,
@@ -5740,7 +5795,7 @@ export default function FilesView({
   }
 
   async function shareOrder(scopeId: string) {
-    setContextMenu(null);
+    closeViewMenu();
     const data = scopeData(scopeId);
     const folderId = scopeFolderId(scopeId);
     const view = viewOf(scopeId);
@@ -5771,34 +5826,51 @@ export default function FilesView({
         ? desktopViewRef.current
         : windowsRef.current.find((item) => item.id === scopeId)?.view;
     if (moved && liveFolderId(scopeId) === folderId && viewNow === view) {
-      changeView(scopeId, { ...view, icons: null });
+      storeView(scopeId, { ...view, icons: null });
     }
   }
 
   async function undoLayout() {
-    setContextMenu(null);
+    closeViewMenu();
     const undo = layoutUndo;
     if (!undo || sharedSavesRef.current.has(undo.folderId)) return;
-    const undone = await saveSharedMoves(undo, undo.moves, async () => {
-      const now = await fetchFolder(
-        undo.folderId,
-        new AbortController().signal,
-      );
-      return unchangedSince(undo.moves, now.entries, now.positions);
+    const { folderId, moves } = undo;
+    // 화면에서 이미 다시 옮긴 것은 그 자리에 두고, 나머지만 먼저 되돌려 그린다.
+    const scopeIds = scopesShowing(folderId);
+    const data = scopeIds[0] && scopeData(scopeIds[0]);
+    const shown = data
+      ? unchangedSince(moves, data.entries, data.positions).filter(
+          ({ layoutKey }) =>
+            !scopeIds.some((scopeId) =>
+              saveQueueRef.current.has(`${scopeId}:${layoutKey}`),
+            ),
+        )
+      : [];
+    let undone = 0;
+    const result = await saveSharedMoves(undo, shown, async () => {
+      // 방금 끌어 옮긴 것이 저장된 뒤에 읽는다. 함께 보내면 버전이 어긋나 통째로 거부된다.
+      while (iconSavePending(folderId)) {
+        await new Promise((resolve) => window.setTimeout(resolve, 100));
+      }
+      const now = await fetchFolder(folderId, new AbortController().signal);
+      if (now.layoutError) throw new Error(now.layoutError);
+      const unchanged = unchangedSince(moves, now.entries, now.positions);
+      undone = unchanged.length;
+      return unchanged;
     });
     // 저장하지 못했으면 기록을 남겨 두어 다시 누를 수 있게 한다.
-    if (!undone) return;
+    if (result !== "saved") return;
     setLayoutUndo((current) => (current === undo ? null : current));
     setNotice(
-      undone.length > 0
+      undone > 0
         ? t("앞의 자리로 되돌렸습니다")
-        : t("그 뒤에 모두 다시 옮겨져 되돌릴 것이 없습니다"),
+        : t("되돌릴 것이 없습니다"),
     );
   }
 
   function selectSnapDrops(snap: boolean) {
     setSnapDrops(snap);
-    setContextMenu(null);
+    closeViewMenu();
     try {
       window.localStorage.setItem(SNAP_TO_GRID_STORAGE_KEY, String(snap));
     } catch {

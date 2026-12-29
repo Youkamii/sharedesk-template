@@ -232,18 +232,22 @@ test("되돌리기는 화면에 그린 자리가 아니라 저장돼 있던 자�
   const moves = movesTo(entries, stored, spots);
   // 이미 그 자리인 c와, 아직 저장된 자리가 없는 d는 보내지 않는다.
   assert.deepEqual(moves, [
-    { entryId: "id-a", layoutKey: "a", x: 12, y: 10, version: 3 },
-    { entryId: "id-b", layoutKey: "b", x: 108, y: 10, version: 1 },
+    { entryId: "id-a", layoutKey: "a", x: 12, y: 10, from: { x: 5, y: 5 }, version: 3 },
+    { entryId: "id-b", layoutKey: "b", x: 108, y: 10, from: { x: 1450, y: 10 }, version: 1 },
   ]);
-  const undo = undoOf(moves, stored);
-  assert.deepEqual(undo[1], { entryId: "id-b", layoutKey: "b", x: 1450, y: 10, version: 2 });
+  const undo = undoOf(moves);
+  assert.deepEqual(undo[1], {
+    entryId: "id-b", layoutKey: "b", x: 1450, y: 10, from: { x: 108, y: 10 }, version: 2,
+  });
 
   // 그 뒤에 남이 b를 옮겼고(버전 3), a는 이름을 바꿔 id가 달라졌다.
   const renamed = [{ id: "id-a2", layoutKey: "a" }, { id: "id-b", layoutKey: "b" }];
   const now = { a: { x: 12, y: 10, version: 4 }, b: { x: 700, y: 10, version: 3 } };
   assert.deepEqual(unchangedSince(undo, renamed, now), [
-    { entryId: "id-a2", layoutKey: "a", x: 5, y: 5, version: 4 },
+    { ...undo[0], entryId: "id-a2" },
   ]);
+  // 내 저장이 거부되고 남이 옮긴 것도 버전은 똑같이 하나 올라 있다. 자리가 다르면 남의 것이다.
+  assert.deepEqual(unchangedSince(undo, renamed, { b: { x: 700, y: 10, version: 2 } }), []);
   // 지워진 것이 섞여 있어도 나머지는 되돌린다.
   assert.deepEqual(unchangedSince(undo, [renamed[1]], { ...now, b: { x: 108, y: 10, version: 2 } }), [undo[1]]);
 });

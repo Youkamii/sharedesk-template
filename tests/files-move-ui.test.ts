@@ -2017,7 +2017,7 @@ test("정렬하거나 자세히 봐도 고르기·끌기·미리보기는 화면
   );
   assert.match(
     between("async function undoLayout", "function selectSnapDrops"),
-    /unchangedSince\([\s\S]*?if \(!undone\) return;\s*setLayoutUndo\(/,
+    /if \(now\.layoutError\) throw[\s\S]*?unchangedSince\([\s\S]*?if \(result !== "saved"\) return;\s*setLayoutUndo\(/,
   );
   // 창에 묶인 저장 줄을 쓰지 않아, 창을 닫거나 다른 폴더로 가도 도중에 끊기지 않는다.
   assert.doesNotMatch(
@@ -2025,7 +2025,11 @@ test("정렬하거나 자세히 봐도 고르기·끌기·미리보기는 화면
     /queuePlacement|signal:/,
   );
   // 첫 클릭에 옆 미리보기가 여닫히며 아이콘이 움직이면 더블클릭이 다른 파일에 떨어진다.
-  assert.match(source, /pressedAt \+ DOUBLE_CLICK_MS - performance\.now\(\)/);
+  // 기다리는 사이 또 누르면 그때부터 다시 기다린다.
+  assert.match(
+    source,
+    /const settle = \(\) => \{[\s\S]*?pressedAt \+ DOUBLE_CLICK_MS - performance\.now\(\);\s*if \(wait > 0\) timer = window\.setTimeout\(settle, wait\);/,
+  );
   assert.match(source, /\}, \[flowingWindows, narrow\]\);/);
   // 우클릭하거나 끌어서 고른 것도 Shift로 이어 고를 때의 시작점이 된다.
   assert.equal(source.match(/selectOnly\(scopeId, entry\)/g)?.length, 4);
