@@ -2,6 +2,7 @@
 
 import { shareUrl, apiPath } from "@/lib/client/api-path";
 import {
+  Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
@@ -12,11 +13,21 @@ import {
 import { useRouter } from "next/navigation";
 import { translate, type Locale } from "@/lib/i18n";
 import { guestDisplayName } from "@/lib/nickname";
+import { formatSize, type MobileEntry } from "@/lib/client/mobile-listing";
 import {
-  formatSize,
-  sortEntries,
-  type MobileEntry,
-} from "@/lib/client/mobile-listing";
+  formatDateTime,
+  formatPixels,
+  mediaFacts,
+} from "@/lib/client/entry-info";
+import {
+  MENU_SORT_KEYS,
+  pressSortKey,
+  SORT_LABELS,
+  sortedBy,
+  type SortOrder,
+} from "@/lib/client/entry-sort";
+import { readListOrder, saveListOrder } from "@/lib/client/folder-view";
+import type { EntryMedia } from "@/lib/storage/types";
 import {
   formatTransferBytes,
   uploadWithProgress,
@@ -134,6 +145,7 @@ export default function MobileFilesView({
     message: string;
   } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [order, setOrder] = useState(readListOrder);
   const [notice, setNotice] = useState<{ text: string; kind: "info" | "error" } | null>(
     null,
   );
@@ -189,6 +201,8 @@ export default function MobileFilesView({
     downloadCount: number | null;
     size: number | null;
     modifiedAt: string | null;
+    createdAt: string | null;
+    media: EntryMedia | null;
   } | null>(null);
   // 사진은 전체 화면으로 넘겨 본다(#44). 연 순간의 목록을 들고 있어 폴링에 흔들리지 않는다.
   const [viewer, setViewer] = useState<{
@@ -250,7 +264,7 @@ export default function MobileFilesView({
   const known = listings.get(currentId);
   const error = failure?.folderId === currentId ? failure.message : null;
   const loading = !known && !error;
-  const entries = known ?? [];
+  const entries = useMemo(() => sortedBy(known ?? [], order), [known, order]);
   const selecting = layer === "select";
   const picked = selecting
     ? entries.filter((entry) => pickedIds.includes(entry.id))
@@ -281,7 +295,7 @@ export default function MobileFilesView({
         setFailure(null);
         setListings((current) => {
           const next = new Map(current);
-          rememberFolder(next, currentId, sortEntries(body.entries ?? []));
+          rememberFolder(next, currentId, body.entries ?? []);
           return next;
         });
       },
@@ -469,6 +483,33 @@ export default function MobileFilesView({
     if (!suppressClickRef.current) return false;
     suppressClickRef.current = false;
     return true;
+  }
+
+  // 고르면 목록으로 돌아가 맨 위부터 보여 준다.
+  function chooseOrder(next: SortOrder) {
+    setOrder(next);
+    saveListOrder(next);
+    listRef.current?.scrollTo(0, 0);
+    back();
+  }
+
+  // 크기와 함께, 정렬 기준에 맞는 날짜를 보인다. 폴더는 날짜로 정렬할 때만(#58).
+  function rowMeta(entry: MobileEntry): string {
+    const { key } = order;
+    if (entry.isFolder && key !== "modified" && key !== "created") return "";
+    return [
+      formatSize(entry.size),
+      key === "taken" ? formatPixels(entry.media ?? {}) : "",
+      formatDateTime(
+        key === "created"
+          ? entry.createdAt
+          : key === "taken"
+            ? entry.media?.takenAt
+            : entry.modifiedAt,
+      ),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
 
   function openSheet(entry: MobileEntry, moveUpTo: string | null) {
@@ -738,7 +779,12 @@ export default function MobileFilesView({
   function sheetProperties(entry: MobileEntry) {
     void sheetRun(async () => {
       const data = await mobileJson<{
-        entry: { size: number | null; modifiedAt: string | null };
+        entry: {
+          size: number | null;
+          modifiedAt: string | null;
+          createdAt: string | null;
+          media: EntryMedia | null;
+        };
         uploadedBy: string | null;
         uploadedAt: string | null;
         uploadedByGuest: boolean;
@@ -753,6 +799,8 @@ export default function MobileFilesView({
         downloadCount: data.downloadCount,
         size: data.entry.size,
         modifiedAt: data.entry.modifiedAt,
+        createdAt: data.entry.createdAt,
+        media: data.entry.media,
       });
     });
   }
@@ -1212,6 +1260,22 @@ export default function MobileFilesView({
         </section>
       )}
 
+      {known && !(searchMode && searchState) && (
+        <div className={styles.sortBar}>
+          <span>{t("{count}개 항목", { count: entries.length })}</span>
+          <button
+            type="button"
+            aria-label={`${t("정렬")}: ${t(SORT_LABELS[order.key])}, ${t(
+              order.descending ? "내림차순" : "오름차순",
+            )}`}
+            disabled={selecting}
+            onClick={() => open({ layer: "sort" })}
+          >
+            {t(SORT_LABELS[order.key])} {order.descending ? "▼" : "▲"}
+          </button>
+        </div>
+      )}
+
       <ul className={styles.list} ref={listRef} onKeyDown={moveRowFocus}>
         {searchMode && searchState ? (
           searchState.status === "loading" ? (
@@ -1329,10 +1393,8 @@ export default function MobileFilesView({
                 </span>
                 <span className={styles.rowText}>
                   <span className={styles.rowName}>{entry.name}</span>
-                  {!entry.isFolder && entry.size !== null && (
-                    <span className={styles.rowMeta}>
-                      {formatSize(entry.size)}
-                    </span>
+                  {rowMeta(entry) && (
+                    <span className={styles.rowMeta}>{rowMeta(entry)}</span>
                   )}
                 </span>
                 {entry.isFolder && !selecting && (
@@ -1402,6 +1464,52 @@ export default function MobileFilesView({
           onDownload={download}
           onClose={back}
         />
+      )}
+
+      {layer === "sort" && (
+        <div
+          className={styles.sheetBackdrop}
+          role="presentation"
+          onClick={back}
+        >
+          <div
+            className={styles.sheet}
+            role="menu"
+            aria-label={t("정렬")}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <strong className={styles.sheetTitle}>{t("정렬")}</strong>
+            <div className={styles.sortChoices}>
+              {MENU_SORT_KEYS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={order.key === key}
+                  onClick={() => chooseOrder(pressSortKey(order, key))}
+                >
+                  {t(SORT_LABELS[key])}
+                </button>
+              ))}
+            </div>
+            <div className={styles.sortChoices}>
+              {[false, true].map((descending) => (
+                <button
+                  key={String(descending)}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={order.descending === descending}
+                  onClick={() => chooseOrder({ ...order, descending })}
+                >
+                  {descending ? `▼ ${t("내림차순")}` : `▲ ${t("오름차순")}`}
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={back}>
+              {t("닫기")}
+            </button>
+          </div>
+        </div>
       )}
 
       {layer === "trash" && (
@@ -1526,6 +1634,18 @@ export default function MobileFilesView({
                     ? new Date(sheetInfo.modifiedAt).toLocaleString()
                     : "—"}
                 </dd>
+                {!sheetInfo.uploadedAt && sheetInfo.createdAt && (
+                  <>
+                    <dt>{t("올린 날짜")}</dt>
+                    <dd>{new Date(sheetInfo.createdAt).toLocaleString()}</dd>
+                  </>
+                )}
+                {mediaFacts(sheetInfo.media).map(([label, value]) => (
+                  <Fragment key={label}>
+                    <dt>{t(label)}</dt>
+                    <dd>{value}</dd>
+                  </Fragment>
+                ))}
                 {sheetInfo.downloadCount !== null && (
                   <>
                     <dt>{t("내려받기")}</dt>

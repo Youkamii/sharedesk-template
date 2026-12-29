@@ -6,7 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type Crumb = { id: string; name: string };
 
 // 목록 위에 덮이는 것. 한 번에 하나만 연다.
-export type MobileLayer = "sheet" | "viewer" | "chat" | "trash" | "select";
+export type MobileLayer =
+  | "sheet"
+  | "viewer"
+  | "chat"
+  | "trash"
+  | "select"
+  | "sort";
 
 export type MobileScreen = {
   // 들어온 폴더들. 루트는 넣지 않는다.

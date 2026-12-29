@@ -1,3 +1,5 @@
+import type { EntryMedia } from "@/lib/storage/types";
+
 // 좁은 화면 목록의 표시 규칙. 화면 컴포넌트에서 떼어 두어 테스트로 고정한다.
 
 export interface MobileEntry {
@@ -10,6 +12,8 @@ export interface MobileEntry {
   // 없으면 이동 동작을 감춘다(#15 A-1).
   version?: string;
   modifiedAt?: string | null;
+  createdAt?: string;
+  media?: EntryMedia;
 }
 
 const UNITS = ["KB", "MB", "GB", "TB"] as const;

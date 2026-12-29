@@ -99,6 +99,28 @@ export function saveFolderView(folderId: string, view: FolderView): void {
   }
 }
 
+// 폰 목록의 순서(#58). 폰에는 함께 쓰는 자리가 없어 모든 폴더에 하나만 둔다.
+const LIST_ORDER_KEY = "sharedesk.list-order";
+
+export function readListOrder(): SortOrder {
+  try {
+    const saved: unknown = JSON.parse(
+      window.localStorage.getItem(LIST_ORDER_KEY) ?? "null",
+    );
+    return isSortOrder(saved) ? saved : NAME_ORDER;
+  } catch {
+    return NAME_ORDER;
+  }
+}
+
+export function saveListOrder(order: SortOrder): void {
+  try {
+    window.localStorage.setItem(LIST_ORDER_KEY, JSON.stringify(order));
+  } catch {
+    // 저장이 막혀도 지금 화면에는 적용된다.
+  }
+}
+
 // ── 순서대로 놓기 ────────────────────────────────────────────────────────────
 
 export type EntryBox = Spot & { width: number; height: number };

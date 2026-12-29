@@ -1577,6 +1577,13 @@
 .pixelButton { min-width: 32px; font-size: 16px; }
 .pixelButton:disabled { color: #777482; background: #c8baa0; }
 .toolbarAction { white-space: nowrap; }
+/* 좁은 창에서는 검색 칸이 먼저 줄고, 그래도 모자라면 단추 글자를 줄인다. */
+.windowToolbar .toolbarAction {
+  min-width: 34px;
+  flex: 0 0.01 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .toolbarAction:active,
 .pixelButton:active:not(:disabled) { box-shadow: inset 2px 2px 0 #a89276; }
 .toolbarAction:disabled { color: #777482; background: #c8baa0; }

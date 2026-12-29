@@ -446,3 +446,17 @@ test("폰은 권한이 없는 메뉴를 숨기고, 저절로 새로 읽고, 여�
   assert.match(mobile, /onPointerDownCapture=\{\(\) => \{\s*suppressClickRef\.current = false;[\s\S]{0,120}?onClickCapture=\{\(event\) => \{\s*if \(!consumeLongPress\(\)\) return;/);
   assert.match(trash, /action === "purge" &&\s*!window\.confirm\(/);
 });
+
+test("폰 목록은 고른 순서로 보이고, 사진 넘기기와 여러 개 고르기도 그 순서를 따른다 (#58)", async () => {
+  const [view, screen] = await Promise.all(
+    ["app/files/MobileFilesView.tsx", "lib/client/mobile-screen.ts"].map((file) =>
+      readFile(new URL(`../src/${file}`, import.meta.url), "utf8"),
+    ),
+  );
+  assert.match(view, /const entries = useMemo\(\(\) => sortedBy\(known \?\? \[\], order\), \[known, order\]\);/);
+  assert.match(view, /openEntry\(entry, entries\)/);
+  // 정렬 시트도 방문 기록에 쌓여 뒤로가기로 닫힌다.
+  assert.match(screen, /\| "sort"/);
+  assert.match(view, /open\(\{ layer: "sort" \}\)/);
+  assert.match(view, /function chooseOrder\([\s\S]{0,160}?saveListOrder\(next\);[\s\S]{0,80}?back\(\);/);
+});

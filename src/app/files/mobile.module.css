@@ -162,6 +162,43 @@
   background: #f4e7c5;
 }
 
+/* 정렬(#58) — 목록 위에 붙어 지금 무슨 순서인지 늘 보인다. */
+.sortBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 0 12px;
+  color: #686474;
+  background: #e5d6b7;
+  border-bottom: 1px solid #b9a784;
+  font-size: 12px;
+}
+
+.sortBar button {
+  min-height: 40px;
+  padding: 0 10px;
+  color: #1b1b2f;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+}
+
+.sortBar button:active:not(:disabled) { background: #ffd27d; }
+.sortBar button:disabled { color: #9c8c78; }
+
+.sortChoices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sheet .sortChoices button[aria-checked="true"] {
+  color: #fff8e7;
+  background: #2d5c5b;
+}
+
 .empty {
   padding: 32px 16px;
   color: #686474;
