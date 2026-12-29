@@ -1268,6 +1268,7 @@ export default function MobileFilesView({
             aria-label={`${t("정렬")}: ${t(SORT_LABELS[order.key])}, ${t(
               order.descending ? "내림차순" : "오름차순",
             )}`}
+            aria-haspopup="menu"
             disabled={selecting}
             onClick={() => open({ layer: "sort" })}
           >
@@ -1486,6 +1487,7 @@ export default function MobileFilesView({
                   type="button"
                   role="menuitemradio"
                   aria-checked={order.key === key}
+                  autoFocus={order.key === key}
                   onClick={() => chooseOrder(pressSortKey(order, key))}
                 >
                   {t(SORT_LABELS[key])}
@@ -1619,7 +1621,7 @@ export default function MobileFilesView({
                     ? guestDisplayName(sheetInfo.uploadedBy, t)
                     : (sheetInfo.uploadedBy ?? t("기록 없음"))}
                   {sheetInfo.uploadedAt
-                    ? ` · ${new Date(sheetInfo.uploadedAt).toLocaleString()}`
+                    ? ` · ${formatDateTime(sheetInfo.uploadedAt)}`
                     : ""}
                 </dd>
                 {!sheet.entry.isFolder && (
@@ -1630,14 +1632,12 @@ export default function MobileFilesView({
                 )}
                 <dt>{t("마지막 수정")}</dt>
                 <dd>
-                  {sheetInfo.modifiedAt
-                    ? new Date(sheetInfo.modifiedAt).toLocaleString()
-                    : "—"}
+                  {formatDateTime(sheetInfo.modifiedAt) || "—"}
                 </dd>
                 {!sheetInfo.uploadedAt && sheetInfo.createdAt && (
                   <>
                     <dt>{t("올린 날짜")}</dt>
-                    <dd>{new Date(sheetInfo.createdAt).toLocaleString()}</dd>
+                    <dd>{formatDateTime(sheetInfo.createdAt)}</dd>
                   </>
                 )}
                 {mediaFacts(sheetInfo.media).map(([label, value]) => (

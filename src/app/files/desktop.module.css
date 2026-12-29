@@ -1577,12 +1577,17 @@
 .pixelButton { min-width: 32px; font-size: 16px; }
 .pixelButton:disabled { color: #777482; background: #c8baa0; }
 .toolbarAction { white-space: nowrap; }
-/* 좁은 창에서는 검색 칸이 먼저 줄고, 그래도 모자라면 단추 글자를 줄인다. */
 .windowToolbar .toolbarAction {
   min-width: 34px;
-  flex: 0 0.01 auto;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 좁은 창에서는 폴더 메모를 그림만 남긴다. 그래도 모자라면 단추 글자가 줄어든다. */
+.windowToolbar { container-type: inline-size; }
+
+@container (max-width: 500px) {
+  .windowToolbar .folderNoteButton { gap: 0; font-size: 0; }
 }
 .toolbarAction:active,
 .pixelButton:active:not(:disabled) { box-shadow: inset 2px 2px 0 #a89276; }
@@ -1643,10 +1648,10 @@
 
 .folderSearch {
   display: flex;
-  min-width: 92px;
+  min-width: 80px;
   max-width: 190px;
   height: 30px;
-  flex: 0 1 190px;
+  flex: 0 100 190px;
   user-select: text;
 }
 

@@ -1,5 +1,11 @@
 import type { EntryMedia } from "@/lib/storage/types";
-import { fileExtension, type SortKey } from "./entry-sort";
+import {
+  fileExtension,
+  SORT_LABELS,
+  type SortableEntry,
+  type SortKey,
+} from "./entry-sort";
+import { formatSize } from "./mobile-listing";
 
 // 파일 정보를 글로 적는 규칙(#55·#57·#58). 자세히 보기, 속성 창, 폰 화면이 함께 쓴다.
 
@@ -77,36 +83,30 @@ export function mediaFacts(
 
 export type DetailColumn = {
   id: SortKey | "shot";
-  label: string;
   width: number;
   // 숫자는 오른쪽에 맞춰야 자릿수가 견줘진다.
   numeric?: boolean;
 };
 
-export type DetailEntry = {
-  name: string;
-  isFolder: boolean;
-  size: number | null;
-  modifiedAt?: string | null;
-  createdAt?: string;
-  media?: EntryMedia;
-};
+export function columnLabel(id: DetailColumn["id"]): string {
+  return id === "shot" ? "촬영 값" : SORT_LABELS[id];
+}
 
 // 이름 칸은 창이 넓어지는 만큼 함께 넓어진다.
 export const NAME_COLUMN_MIN_WIDTH = 190;
 
 const COLUMNS: readonly DetailColumn[] = [
-  { id: "name", label: "이름", width: NAME_COLUMN_MIN_WIDTH },
-  { id: "modified", label: "고친 날짜", width: 134 },
-  { id: "kind", label: "종류", width: 76 },
-  { id: "size", label: "크기", width: 68, numeric: true },
-  { id: "uploader", label: "올린 사람", width: 88 },
-  { id: "created", label: "올린 날짜", width: 134 },
-  { id: "taken", label: "찍은 날짜", width: 134 },
-  { id: "pixels", label: "가로×세로", width: 96, numeric: true },
-  { id: "duration", label: "길이", width: 62, numeric: true },
-  { id: "camera", label: "카메라", width: 160 },
-  { id: "shot", label: "촬영 값", width: 240 },
+  { id: "name", width: NAME_COLUMN_MIN_WIDTH },
+  { id: "modified", width: 134 },
+  { id: "kind", width: 76 },
+  { id: "size", width: 68, numeric: true },
+  { id: "uploader", width: 88 },
+  { id: "created", width: 134 },
+  { id: "taken", width: 134 },
+  { id: "pixels", width: 96, numeric: true },
+  { id: "duration", width: 62, numeric: true },
+  { id: "camera", width: 160 },
+  { id: "shot", width: 240 },
 ];
 
 // 같은 칸들이면 같은 배열을 돌려주어, 줄마다 다시 그리지 않게 한다.
@@ -114,7 +114,7 @@ const columnSets = new Map<string, readonly DetailColumn[]>();
 
 /** 이 폴더에 보일 칸. 사진·영상 칸은 채울 값이 하나라도 있을 때만 낸다. */
 export function detailColumns(
-  entries: readonly DetailEntry[],
+  entries: readonly SortableEntry[],
   { uploader }: { uploader: boolean },
 ): readonly DetailColumn[] {
   const some = (has: (media: EntryMedia) => unknown) =>
@@ -144,11 +144,10 @@ export function detailColumns(
 }
 
 export function detailText(
-  entry: DetailEntry,
+  entry: SortableEntry,
   column: DetailColumn["id"],
   uploader: string | null,
   t: Translate,
-  formatSize: (bytes: number) => string,
 ): string {
   const media = entry.media ?? {};
   switch (column) {
@@ -163,7 +162,7 @@ export function detailText(
     case "kind":
       return kindLabel(entry, t);
     case "size":
-      return entry.size === null ? "" : formatSize(entry.size);
+      return formatSize(entry.size);
     case "pixels":
       return formatPixels(media);
     case "duration":

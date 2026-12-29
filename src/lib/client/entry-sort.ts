@@ -1,7 +1,7 @@
 import type { EntryMedia } from "@/lib/storage/types";
 
 // 목록을 줄 세우는 규칙(#56~#58). 데스크의 아이콘과 자세히 보기, 폰 목록이 함께 쓴다.
-export const SORT_KEYS = [
+const SORT_KEYS = [
   "name",
   "modified",
   "created",
@@ -38,7 +38,7 @@ export const SORT_LABELS: Record<SortKey, string> = {
   pixels: "가로×세로",
   duration: "길이",
   camera: "카메라",
-  uploader: "올린 사람",
+  uploader: "올린이",
 };
 
 const LARGEST_FIRST: ReadonlySet<SortKey> = new Set([

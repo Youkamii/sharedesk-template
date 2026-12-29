@@ -3,7 +3,7 @@
 
 import { resolveDeskToken } from "@/lib/resolve-desk-token";
 import type { SpaceContext } from "@/lib/space-store";
-import { sortEntries } from "@/lib/client/mobile-listing";
+import { NAME_ORDER, sortedBy } from "@/lib/client/entry-sort";
 import { describeShareLanding, type ShareLandingModel } from "@/lib/share-landing";
 import { resolveShareLink } from "@/lib/share-links";
 import { runWithSpace } from "@/lib/space-context";
@@ -37,9 +37,9 @@ export async function loadShareLanding(
         const targetId = rawEntryId ?? link.fileId;
         if (!(await adapter.isWithin(targetId, link.fileId))) return null;
         const entry = await adapter.getEntry(targetId);
-        // 순서는 데스크·모바일 목록과 같은 규칙(폴더 먼저, 이름순).
+        // 순서는 폰 목록과 같은 규칙(폴더 먼저, 이름순).
         const children = entry.isFolder
-          ? sortEntries(
+          ? sortedBy(
               (await adapter.list(entry.id)).map(
                 ({ id, name, isFolder, size, mimeType }) => ({
                   id,
@@ -49,6 +49,7 @@ export async function loadShareLanding(
                   mimeType,
                 }),
               ),
+              NAME_ORDER,
             )
           : null;
         // 링크 루트를 볼 때는 entryId를 싣지 않는다(루트 id 비노출).

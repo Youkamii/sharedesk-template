@@ -1060,6 +1060,42 @@ test("데스크톱 레이아웃 소속 검증과 동시성", async (t) => {
 
       assert.deepEqual(await getLayoutSnapshot(folder.id), initial);
     });
+
+    await t.test("큰 폴더의 줄 맞추기도 통째로 저장되거나 통째로 거부된다 (#56)", async () => {
+      const { folder, entries } = await makeFolder(
+        "big",
+        Array.from({ length: 300 }, (_, index) => `파일-${index}.txt`),
+      );
+      const before = await getLayoutSnapshotForEntries(folder.id, entries);
+      const updates = entries.map((entry, index) => ({
+        entryId: entry.id,
+        expectedVersion: before.positions[entry.layoutKey].version,
+        x: index,
+        y: 0,
+      }));
+      // 하나라도 그사이 누가 옮겼으면 아무것도 바뀌지 않는다.
+      await rejectsWithCode(
+        updateLayout(
+          folder.id,
+          updates.with(299, { ...updates[299], expectedVersion: 9 }),
+          "member-a",
+          before.folderIdentity,
+        ),
+        "CONFLICT",
+      );
+      assert.deepEqual(await getLayoutSnapshot(folder.id), before);
+      const saved = await updateLayout(
+        folder.id,
+        updates,
+        "member-a",
+        before.folderIdentity,
+      );
+      assert.deepEqual(saved.positions[entries[299].layoutKey], {
+        x: 299,
+        y: 0,
+        version: updates[299].expectedVersion + 1,
+      });
+    });
   } finally {
     if (originalDriver === undefined) delete process.env.STORAGE_DRIVER;
     else process.env.STORAGE_DRIVER = originalDriver;

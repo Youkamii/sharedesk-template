@@ -1260,6 +1260,25 @@ test("HTTP: 멤버만(손님 403)·스페이스 밖 403·limit·기간, 직행 �
     "기존 파일의 올린 사람은 그대로",
   );
 
+  // 자세히 보기의 올린 사람(#57) — 멤버에게 별명으로만 나가고, 접속 키 손님에게는 나가지 않는다.
+  const folderList = async (cookie: string, query: string) => {
+    const response = await call(`/api/drive/list?folderId=root${query}`, cookie);
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    assert.doesNotMatch(text, /구글/, "실명은 목록으로 나가지 않는다");
+    return JSON.parse(text) as {
+      entries: { name: string; layoutKey: string }[];
+      uploaders?: Record<string, { name: string | null; guest: boolean }>;
+    };
+  };
+  const shown = await folderList(viewer, "&uploaders=1");
+  const uploader = (name: string) =>
+    shown.uploaders?.[shown.entries.find((entry) => entry.name === name)!.layoutKey];
+  assert.deepEqual(uploader("직행.txt"), { name: "나래", guest: false });
+  assert.deepEqual(uploader("기존.txt"), { name: "가람", guest: false });
+  assert.equal((await folderList(viewer, "")).uploaders, undefined, "자세히 볼 때만 준다");
+  assert.equal((await folderList(guest, "&uploaders=1")).uploaders, undefined, "손님");
+
   // 휴지통 — 지운 파일은 "지워짐"으로 남는다(휴지통 기록으로 판정).
   const deleted = await postJson("/api/drive/delete", alpha, { id: existing.id });
   assert.equal(deleted.status, 200);

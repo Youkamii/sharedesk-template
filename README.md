@@ -67,7 +67,7 @@ Only the host's account is connected to Google Drive. Participants sign in with 
 
 - **Icons and windows** — arrange files and folders like icons on a desktop, give folders one of seven colors, and open several folders as windows you can minimize and maximize. The trash sits in the bottom-right corner and keeps deleted items for 30 days.
 - **Preview and edit together** — photos, videos, audio, PDFs and text open in place, and `.txt` files can be edited together. Every folder can carry a shared note.
-- **Find things** — search the whole desk or one folder with its subfolders, and open **Properties** to see who uploaded a file and how many times it was downloaded.
+- **Find things** — search the whole desk or one folder with its subfolders, and open **Properties** to see who uploaded a file and how many times it was downloaded. Sort icons by name, date, type or size, or switch a folder to **Details**: one row per file, with the date a photo was taken, its dimensions and the camera. Sorting changes only your own screen; the shared layout stays as it is.
 - **Upload your way** — drag in files or whole folders. If a refresh cuts an upload off, open the **uploads to resume** chip on the taskbar and drop the same file on that panel (or use **Select file again**) to continue; dropping it on the desk starts a new upload.
 - **People** — see who is online, chat from the bottom-right button (it flashes and counts unread messages while minimized), and choose the nickname others see.
 - **Roles** — admins are set with `ADMIN_EMAILS`; everyone else is Can edit, Can upload or View only, changed per person on the admin screen.

@@ -10,19 +10,7 @@ import {
   reopenedScreen,
 } from "../src/lib/client/mobile-screen";
 import { swipeAction } from "../src/lib/client/swipe";
-import {
-  formatSize,
-  sortEntries,
-  type MobileEntry,
-} from "../src/lib/client/mobile-listing";
-
-function entry(
-  name: string,
-  isFolder: boolean,
-  size: number | null = null,
-): MobileEntry {
-  return { id: name, name, isFolder, size, mimeType: null };
-}
+import { formatSize } from "../src/lib/client/mobile-listing";
 
 // 목록 화면을 따로 두는 근거 자체를 고정한다. 데스크탑을 그대로 축소하면
 // 좁은 화면에서 글자가 읽히지 않는다.
@@ -54,26 +42,6 @@ test("넓은 화면은 데스크탑을 그대로 쓰고 배율도 읽을 만하�
     );
     assert.ok(uiScaleForViewport(width, height) >= 0.8, `${label} 배율이 낮다`);
   }
-});
-
-test("목록은 폴더를 위로 올리고 이름순으로 정렬한다", () => {
-  const sorted = sortEntries([
-    entry("나중.txt", false, 10),
-    entry("하위폴더", true),
-    entry("가나다.txt", false, 20),
-    entry("가폴더", true),
-  ]);
-  assert.deepEqual(
-    sorted.map((item) => item.name),
-    ["가폴더", "하위폴더", "가나다.txt", "나중.txt"],
-  );
-});
-
-test("정렬은 원본 배열을 바꾸지 않는다", () => {
-  const original = [entry("b", false), entry("a", true)];
-  const copy = [...original];
-  sortEntries(original);
-  assert.deepEqual(original, copy);
 });
 
 test("크기 표시는 단위를 올려 가며 읽기 쉽게 줄인다", () => {

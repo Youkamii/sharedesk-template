@@ -2009,9 +2009,24 @@ test("정렬하거나 자세히 봐도 고르기·끌기·미리보기는 화면
     source,
     /function sharedLayoutActions\([\s\S]{0,160}?if \(!allowUpload \|\| viewOf\(scopeId\)\.details\) return null;/,
   );
-  // 되돌리기는 그 뒤에 누가 다시 옮긴 아이콘을 건드리지 않는다.
-  assert.match(
-    between("function undoLayout", "function selectSnapDrops"),
-    /positions\[entry\.layoutKey\]\?\.version === placement\.version/,
+  // 되돌리기 기록은 저장에 성공한 뒤에만 만들고, 되돌리기를 저장하지 못하면 지우지 않는다.
+  const everyone = between("async function moveForEveryone", "function alignIcons");
+  assert.ok(
+    everyone.indexOf("await saveSharedMoves(") > 0 &&
+      everyone.indexOf("await saveSharedMoves(") < everyone.indexOf("setLayoutUndo("),
   );
+  assert.match(
+    between("async function undoLayout", "function selectSnapDrops"),
+    /unchangedSince\([\s\S]*?if \(!undone\) return;\s*setLayoutUndo\(/,
+  );
+  // 창에 묶인 저장 줄을 쓰지 않아, 창을 닫거나 다른 폴더로 가도 도중에 끊기지 않는다.
+  assert.doesNotMatch(
+    between("async function saveSharedMoves", "async function moveForEveryone"),
+    /queuePlacement|signal:/,
+  );
+  // 첫 클릭에 옆 미리보기가 여닫히며 아이콘이 움직이면 더블클릭이 다른 파일에 떨어진다.
+  assert.match(source, /pressedAt \+ DOUBLE_CLICK_MS - performance\.now\(\)/);
+  assert.match(source, /\}, \[flowingWindows, narrow\]\);/);
+  // 우클릭하거나 끌어서 고른 것도 Shift로 이어 고를 때의 시작점이 된다.
+  assert.equal(source.match(/selectOnly\(scopeId, entry\)/g)?.length, 4);
 });

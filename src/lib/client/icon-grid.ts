@@ -1,9 +1,9 @@
 // 아이콘이 놓이는 격자. 서버가 새 항목에 자리를 줄 때(desktop-layout)와 같은 칸이다.
 export const ICON_WIDTH = 88;
 export const ICON_HEIGHT = 94;
-export const ICON_COLUMN_WIDTH = 96;
-export const ICON_ROW_HEIGHT = 104;
-export const ICON_COLUMNS = 6;
+const ICON_COLUMN_WIDTH = 96;
+const ICON_ROW_HEIGHT = 104;
+const ICON_COLUMNS = 6;
 export const ICON_INSET_X = 12;
 export const ICON_INSET_Y = 10;
 

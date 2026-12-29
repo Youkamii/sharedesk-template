@@ -18,6 +18,7 @@ import {
 } from "../src/lib/client/folder-view";
 import { gridColumnsFor, gridSpot, snapToGrid } from "../src/lib/client/icon-grid";
 import { rootDesktopGrid } from "../src/lib/client/root-desktop-layout";
+import { movesTo, undoOf, unchangedSince } from "../src/lib/client/shared-layout";
 
 const file = (
   name: string,
@@ -124,7 +125,7 @@ const keyed = (count: number) =>
 test("정렬한 아이콘은 창 너비만큼 한 줄에 놓이고 가로로 넘치지 않는다 (#56)", () => {
   for (const width of [390, 716, 900, 1500]) {
     const columns = gridColumnsFor(width);
-    const layout = arrangeIcons(keyed(50), { width });
+    const layout = arrangeIcons(keyed(50), { columns });
     assert.ok(layout.width <= width, `${width}`);
     assert.ok(width - layout.width < 96, `${width}에서 한 칸이 더 들어간다`);
     assert.deepEqual(
@@ -138,7 +139,8 @@ test("정렬한 아이콘은 창 너비만큼 한 줄에 놓이고 가로로 넘
 test("바탕화면은 휴지통을 피한 칸에 차례로 놓고, 모자라면 아래로 잇는다 (#56)", () => {
   const bounds = { width: 1280, height: 628 };
   const cells = rootDesktopGrid(bounds);
-  const few = arrangeIcons(keyed(cells.length), { width: bounds.width, cells });
+  const columns = gridColumnsFor(bounds.width);
+  const few = arrangeIcons(keyed(cells.length), { columns, cells });
   assert.deepEqual(
     few.entries.map(({ layoutKey }) => {
       const { x, y } = few.boxes.get(layoutKey)!;
@@ -147,22 +149,20 @@ test("바탕화면은 휴지통을 피한 칸에 차례로 놓고, 모자라면 
     cells,
   );
   assert.ok(few.height <= bounds.height + 10);
-  const many = arrangeIcons(keyed(cells.length + 30), { width: bounds.width, cells });
+  const many = arrangeIcons(keyed(cells.length + 30), { columns, cells });
   const spots = [...many.boxes.values()].map(({ x, y }) => `${x}:${y}`);
   assert.equal(new Set(spots).size, spots.length);
   assert.ok(many.height > bounds.height);
 });
 
-test("자세히 보기는 한 줄에 하나씩 놓는다 (#57)", () => {
-  const columns = detailColumns([], { uploader: true });
-  const layout = arrangeRows(keyed(3), { width: 100, columns });
+test("자세히 보기는 한 줄에 하나씩, 창 너비를 다 차지하게 놓는다 (#57)", () => {
+  const layout = arrangeRows(keyed(3), detailColumns([], { uploader: true }));
   assert.deepEqual(
     [...layout.boxes.values()].map(({ x, y }) => [x, y]),
     [[0, 0], [0, 28], [0, 56]],
   );
-  // 창이 좁으면 칸 너비의 합만큼 넓어 가로로 스크롤된다.
-  assert.equal(layout.width, columns.reduce((sum, { width }) => sum + width, 0));
-  assert.equal(arrangeRows(keyed(1), { width: 3000, columns }).width, 3000);
+  // 줄 오른쪽 끝에서 끌어 골라도 걸린다.
+  assert.ok([...layout.boxes.values()].every(({ width }) => width > 10_000));
 });
 
 test("사진 칸은 그 폴더에 사진 정보가 있을 때만, 올린 사람은 볼 수 있을 때만 낸다 (#57)", () => {
@@ -213,4 +213,37 @@ test("가장 가까운 빈 칸에 맞춘다 — 이미 맞은 것은 두고 겹�
   const piled = snapToGrid(Array.from({ length: 400 }, () => ({ x: 500, y: 500 })));
   assert.equal(new Set(piled.map(({ x, y }) => `${x}:${y}`)).size, 400);
   assert.ok(piled.every(({ x, y }) => (x - 12) % 96 === 0 && (y - 10) % 104 === 0));
+});
+
+test("되돌리기는 화면에 그린 자리가 아니라 저장돼 있던 자리로, 내가 바꾼 것만 되돌린다 (#56)", () => {
+  const entries = ["a", "b", "c", "d"].map((key) => ({ id: `id-${key}`, layoutKey: key }));
+  const stored = {
+    a: { x: 5, y: 5, version: 3 },
+    // 넓은 화면에서 오른쪽 끝에 둔 아이콘. 좁은 화면에는 x=1354로 당겨 그려진다.
+    b: { x: 1450, y: 10, version: 1 },
+    c: { x: 12, y: 114, version: 7 },
+  };
+  const spots = new Map([
+    ["a", { x: 12, y: 10 }],
+    ["b", { x: 108, y: 10 }],
+    ["c", { x: 12, y: 114 }],
+    ["d", { x: 204, y: 10 }],
+  ]);
+  const moves = movesTo(entries, stored, spots);
+  // 이미 그 자리인 c와, 아직 저장된 자리가 없는 d는 보내지 않는다.
+  assert.deepEqual(moves, [
+    { entryId: "id-a", layoutKey: "a", x: 12, y: 10, version: 3 },
+    { entryId: "id-b", layoutKey: "b", x: 108, y: 10, version: 1 },
+  ]);
+  const undo = undoOf(moves, stored);
+  assert.deepEqual(undo[1], { entryId: "id-b", layoutKey: "b", x: 1450, y: 10, version: 2 });
+
+  // 그 뒤에 남이 b를 옮겼고(버전 3), a는 이름을 바꿔 id가 달라졌다.
+  const renamed = [{ id: "id-a2", layoutKey: "a" }, { id: "id-b", layoutKey: "b" }];
+  const now = { a: { x: 12, y: 10, version: 4 }, b: { x: 700, y: 10, version: 3 } };
+  assert.deepEqual(unchangedSince(undo, renamed, now), [
+    { entryId: "id-a2", layoutKey: "a", x: 5, y: 5, version: 4 },
+  ]);
+  // 지워진 것이 섞여 있어도 나머지는 되돌린다.
+  assert.deepEqual(unchangedSince(undo, [renamed[1]], { ...now, b: { x: 108, y: 10, version: 2 } }), [undo[1]]);
 });

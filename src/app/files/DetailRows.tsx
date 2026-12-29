@@ -2,12 +2,17 @@
 
 import { memo } from "react";
 import {
+  columnLabel,
   detailText,
   NAME_COLUMN_MIN_WIDTH,
   type DetailColumn,
-  type DetailEntry,
 } from "@/lib/client/entry-info";
-import type { SortKey, SortOrder } from "@/lib/client/entry-sort";
+import type {
+  SortableEntry,
+  SortKey,
+  SortOrder,
+} from "@/lib/client/entry-sort";
+import { translate, type Locale } from "@/lib/i18n";
 import styles from "./desktop.module.css";
 
 type Translate = (
@@ -43,11 +48,10 @@ export function DetailsHeader({
       aria-label={t("정렬")}
       onClick={(event) => event.stopPropagation()}
     >
-      {columns.map(({ id, label, numeric }) => {
+      {columns.map(({ id, numeric }) => {
+        const label = t(columnLabel(id));
         // 여러 값을 모아 적은 칸은 순서를 매길 수 없다.
-        if (id === "shot") {
-          return <span key={id}>{t(label)}</span>;
-        }
+        if (id === "shot") return <span key={id}>{label}</span>;
         const active = order.key === id;
         return (
           <button
@@ -57,12 +61,12 @@ export function DetailsHeader({
             aria-pressed={active}
             aria-label={
               active
-                ? `${t(label)}, ${t(order.descending ? "내림차순" : "오름차순")}`
-                : t(label)
+                ? `${label}, ${t(order.descending ? "내림차순" : "오름차순")}`
+                : label
             }
             onClick={() => onSort(id)}
           >
-            {t(label)}
+            {label}
             {active && (
               <span aria-hidden="true">{order.descending ? "▼" : "▲"}</span>
             )}
@@ -73,33 +77,37 @@ export function DetailsHeader({
   );
 }
 
-/** 이름 다음의 칸들. 줄이 많으므로 값이 그대로면 다시 그리지 않는다. */
+/** 이름 다음의 칸들. 줄이 많으므로 값과 언어가 그대로면 다시 그리지 않는다. */
 export const DetailCells = memo(function DetailCells({
   id,
-  t,
+  locale,
   entry,
   columns,
   uploader,
-  formatSize,
 }: {
   id: string;
-  t: Translate;
-  entry: DetailEntry;
+  locale: Locale;
+  entry: SortableEntry;
   columns: readonly DetailColumn[];
   uploader: string | null;
-  formatSize: (bytes: number) => string;
 }) {
+  const t: Translate = (text, vars) => translate(locale, text, vars);
   return (
     <span id={id} className={styles.detailCells}>
-      {columns.slice(1).map((column) => (
-        <span
-          key={column.id}
-          className={styles.detailCell}
-          data-numeric={column.numeric}
-        >
-          {detailText(entry, column.id, uploader, t, formatSize)}
-        </span>
-      ))}
+      {columns.slice(1).map((column) => {
+        const text = detailText(entry, column.id, uploader, t);
+        return (
+          <span
+            key={column.id}
+            className={styles.detailCell}
+            data-numeric={column.numeric}
+            // 줄을 읽어 줄 때 날짜가 여럿이라도 무슨 값인지 알 수 있게.
+            aria-label={text ? `${t(columnLabel(column.id))} ${text}` : undefined}
+          >
+            {text}
+          </span>
+        );
+      })}
     </span>
   );
 });

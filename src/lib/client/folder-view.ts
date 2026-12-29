@@ -1,7 +1,6 @@
 import type { DetailColumn } from "./entry-info";
 import { isSortOrder, NAME_ORDER, type SortOrder } from "./entry-sort";
 import {
-  gridColumnsFor,
   gridSpot,
   ICON_HEIGHT,
   ICON_INSET_X,
@@ -39,7 +38,7 @@ export function withOrder(view: FolderView, order: SortOrder | null): FolderView
 
 // ── 폴더마다 기억하기 ────────────────────────────────────────────────────────
 
-export type FolderViews = Readonly<Record<string, FolderView>>;
+type FolderViews = Readonly<Record<string, FolderView>>;
 
 const STORAGE_KEY = "sharedesk.folder-views";
 // 최근에 바꾼 폴더부터 이만큼만 남긴다.
@@ -154,12 +153,11 @@ function arranged<T extends Keyed>(
   };
 }
 
-/** 이 너비에 들어가는 만큼 한 줄에 놓는다. cells를 주면 그 칸에 차례로 놓는다(바탕화면). */
+/** 한 줄에 columns개씩 놓는다. cells를 주면 그 칸에 차례로 놓는다(바탕화면). */
 export function arrangeIcons<T extends Keyed>(
   entries: T[],
-  { width, cells }: { width: number; cells?: readonly Spot[] },
+  { columns, cells }: { columns: number; cells?: readonly Spot[] },
 ): Arrangement<T> {
-  const columns = gridColumnsFor(width);
   // 칸이 모자라면 아래로 이어서 놓는다. 화면은 그만큼 스크롤된다.
   const fits = cells !== undefined && entries.length <= cells.length;
   const icons = arranged(
@@ -178,7 +176,9 @@ export function arrangeIcons<T extends Keyed>(
   };
 }
 
-export const DETAIL_ROW_HEIGHT = 28;
+const DETAIL_ROW_HEIGHT = 28;
+// 줄은 언제나 창 너비를 다 차지한다. 끌어 고르는 네모와 겹치는지만 보면 되므로 재지 않는다.
+const DETAIL_ROW_WIDTH = 100_000;
 
 export function columnsWidth(columns: readonly DetailColumn[]): number {
   return columns.reduce((sum, column) => sum + column.width, 0);
@@ -186,15 +186,14 @@ export function columnsWidth(columns: readonly DetailColumn[]): number {
 
 export function arrangeRows<T extends Keyed>(
   entries: T[],
-  { width, columns }: { width: number; columns: readonly DetailColumn[] },
+  columns: readonly DetailColumn[],
 ): Arrangement<T> {
-  const rowWidth = Math.max(width, columnsWidth(columns));
   return arranged(
     entries,
     (index) => ({
       x: 0,
       y: index * DETAIL_ROW_HEIGHT,
-      width: rowWidth,
+      width: DETAIL_ROW_WIDTH,
       height: DETAIL_ROW_HEIGHT,
     }),
     columns,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   MENU_SORT_KEYS,
   NAME_ORDER,
@@ -77,28 +77,27 @@ export default function ViewMenu({
         <span className={styles.viewTitle} aria-hidden="true">
           {t("보기")}
         </span>
-        <Choice
-          checked={!view.details}
-          onClick={() => onChange({ ...view, details: false })}
-        >
-          {t("아이콘")}
-        </Choice>
         {onOpenDetails ? (
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.viewChoice}
-            onClick={onOpenDetails}
-          >
-            {t("자세히 (창으로)")}
-          </button>
+          <div className={styles.viewWide}>
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.viewChoice}
+              onClick={onOpenDetails}
+            >
+              {t("자세히 (창으로 열기)")}
+            </button>
+          </div>
         ) : (
-          <Choice
-            checked={view.details}
-            onClick={() => onChange({ ...view, details: true })}
-          >
-            {t("자세히")}
-          </Choice>
+          [false, true].map((details) => (
+            <Choice
+              key={String(details)}
+              checked={view.details === details}
+              onClick={() => onChange({ ...view, details })}
+            >
+              {t(details ? "자세히" : "아이콘")}
+            </Choice>
+          ))
         )}
       </div>
       <div className={styles.viewGroup} role="group" aria-label={t("정렬")}>
@@ -201,6 +200,9 @@ function keepOnScreen(menu: HTMLDivElement | null) {
   if (below > 0) menu.style.marginTop = `${-below / scale}px`;
 }
 
+// 옆 메뉴로 비스듬히 가다 다른 줄을 스쳐도 닫히지 않을 만큼.
+const SUBMENU_CLOSE_MS = 300;
+
 /** 우클릭 메뉴에서 옆으로 펼쳐지는 메뉴. 마우스를 올리거나, 누르거나, → 키로 연다. */
 export function SubMenu({
   label,
@@ -211,8 +213,14 @@ export function SubMenu({
 }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const enter = () => {
+  const closingRef = useRef(0);
+  const show = () => {
+    window.clearTimeout(closingRef.current);
     setOpen(true);
+  };
+  useEffect(() => () => window.clearTimeout(closingRef.current), []);
+  const enter = () => {
+    show();
     window.requestAnimationFrame(() => {
       buttonRef.current?.nextElementSibling
         ?.querySelector<HTMLElement>('[role^="menuitem"]')
@@ -223,10 +231,14 @@ export function SubMenu({
     <div
       className={styles.submenuHost}
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") setOpen(true);
+        if (event.pointerType === "mouse") show();
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType === "mouse") setOpen(false);
+        if (event.pointerType !== "mouse") return;
+        closingRef.current = window.setTimeout(
+          () => setOpen(false),
+          SUBMENU_CLOSE_MS,
+        );
       }}
       onKeyDown={(event) => {
         const inside = event.target !== buttonRef.current;
@@ -247,7 +259,7 @@ export function SubMenu({
         aria-expanded={open}
         className={styles.menuItem}
         // 자판으로 누르면(detail 0) 초점도 안으로 옮긴다.
-        onClick={(event) => (event.detail === 0 ? enter() : setOpen(true))}
+        onClick={(event) => (event.detail === 0 ? enter() : show())}
       >
         {label} <kbd aria-hidden="true">▶</kbd>
       </button>

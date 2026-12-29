@@ -38,13 +38,3 @@ export function formatSize(size: number | null): string {
   }
   return `${shown} ${UNITS[unit]}`;
 }
-
-/** 폴더를 위로 올리고 그 안에서 이름순으로 정렬한다. 원본은 건드리지 않는다. */
-export function sortEntries(entries: MobileEntry[]): MobileEntry[] {
-  return [...entries].sort((left, right) => {
-    if (left.isFolder !== right.isFolder) return left.isFolder ? -1 : 1;
-    // 데스크탑(FilesView의 sortedEntries)과 같은 기준이어야 PC와 폰의
-    // 순서가 갈리지 않는다.
-    return left.name.localeCompare(right.name, "ko");
-  });
-}

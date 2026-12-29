@@ -82,10 +82,16 @@ export const EN_FILES: Record<string, string> = {
   "폴더 열기": "Open folder",
   "열기": "Open",
   "다운로드": "Download",
+  "올린이": "Uploader",
+  "자세히 (창으로 열기)": "Details (open in a window)",
+  "그사이 다른 사람이 바꿔서 저장하지 않았습니다. 다시 해 주세요":
+    "Someone changed this folder first, so nothing was saved. Try again",
+  "아이콘이 너무 많아 한꺼번에 놓을 수 없습니다": "There are too many icons to arrange at once",
+  "그 뒤에 모두 다시 옮겨져 되돌릴 것이 없습니다":
+    "Everything has been moved since, so there's nothing to undo",
   "보기·정렬": "View & sort",
   "아이콘": "Icons",
   "자세히": "Details",
-  "자세히 (창으로)": "Details (window)",
   "정렬": "Sort",
   "내 화면에만": "only on my screen",
   "정렬 안 함 (함께 쓰는 자리)": "Not sorted (shared layout)",
@@ -114,9 +120,6 @@ export const EN_FILES: Record<string, string> = {
   "줄을 맞췄습니다. 모두에게 이렇게 보입니다": "Icons lined up. Everyone sees it this way",
   "이 순서로 놓았습니다. 모두에게 이렇게 보입니다":
     "Arranged in this order. Everyone sees it this way",
-  "아이콘이 너무 많아 바탕화면에 순서대로 놓을 수 없습니다":
-    "There are too many icons to arrange in order on the desktop",
-  "되돌릴 자리가 없습니다": "There's nothing to undo",
   "앞의 자리로 되돌렸습니다": "Moved back to where they were",
   "원본 내려받기": "Download original",
   "{name} 원본 내려받기": "Download original of {name}",

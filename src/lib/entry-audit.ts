@@ -280,7 +280,9 @@ export async function listEntryAudits(): Promise<Record<string, EntryAudit>> {
     lastRead.get(desk),
   );
   if (state.version && state.value) {
-    if (lastRead.size >= MAX_REMEMBERED_FILES) lastRead.clear();
+    if (!lastRead.has(desk) && lastRead.size >= MAX_REMEMBERED_FILES) {
+      lastRead.clear();
+    }
     lastRead.set(desk, { version: state.version, value: state.value });
   }
   return normalize(state.value).entries;

@@ -1,3 +1,4 @@
+import { MAX_LAYOUT_UPDATES } from "@/lib/layout-batch-size";
 import { currentSpaceFolderId } from "@/lib/space-store";
 import { createHash } from "node:crypto";
 import { after } from "next/server";
@@ -21,7 +22,6 @@ const GRID_STEP_X = 96;
 const GRID_STEP_Y = 104;
 // 라우트가 중복 검증하지 않고 assertUpdates/assertId에 위임하므로 내부 상수다.
 const MAX_LAYOUT_COORDINATE = 1_000_000;
-const MAX_LAYOUT_UPDATES = 256;
 const MAX_LAYOUT_ID_LENGTH = 1024;
 // 목록에 없는 항목의 좌표는 이 유예가 지난 뒤에만 정리한다 — 목록 스냅숏이
 // 요청 시작 시점의 것이라, 방금 생긴 항목의 산 좌표를 지우는 사고를 막는다.
