@@ -77,7 +77,13 @@ test("데스크톱 레이아웃 소속 검증과 동시성", async (t) => {
         writeFile(path.join(root, name, fileName), fileName, "utf8"),
       ),
     );
-    return { folder, entries: await adapter.list(folder.id) };
+    const entries = await adapter.list(folder.id);
+    // 윈도우에서는 잇달아 만든 두 파일의 layoutKey가 같을 수 있다(#60). 그러면 다시 만든다.
+    if (new Set(entries.map((entry) => entry.layoutKey)).size < entries.length) {
+      await rm(path.join(root, name), { recursive: true });
+      return makeFolder(label, fileNames);
+    }
+    return { folder, entries };
   }
 
   try {
@@ -1061,11 +1067,24 @@ test("데스크톱 레이아웃 소속 검증과 동시성", async (t) => {
       assert.deepEqual(await getLayoutSnapshot(folder.id), initial);
     });
 
-    await t.test("큰 폴더의 줄 맞추기도 통째로 저장되거나 통째로 거부된다 (#56)", async () => {
-      const { folder, entries } = await makeFolder(
-        "big",
-        Array.from({ length: 300 }, (_, index) => `파일-${index}.txt`),
+    await t.test("큰 폴더의 줄 맞추기도 통째로 저장되거나 통째로 거부된다 (#56)", async (subtest) => {
+      const { folder } = await makeFolder("big", []);
+      // 진짜 파일 300개를 한꺼번에 만들면 윈도우에서 layoutKey가 겹칠 수 있다(#60). 여기서 볼 것은
+      // 묶음 저장이라 목록만 흉내 낸다.
+      const entries = Array.from(
+        { length: 300 },
+        (_, index): Entry => ({
+          id: `file-${index}`,
+          layoutKey: `big:${index}`,
+          name: `파일-${index}.txt`,
+          isFolder: false,
+          size: 1,
+          modifiedAt: null,
+          mimeType: null,
+          version: null,
+        }),
       );
+      subtest.mock.method(adapter, "list", async () => entries);
       const before = await getLayoutSnapshotForEntries(folder.id, entries);
       const updates = entries.map((entry, index) => ({
         entryId: entry.id,
