@@ -7,6 +7,24 @@ export const STATE_DIR = ".sharedesk";
 export const SPACES_DIR = ".spaces";
 export const TEMPORARY_FILE_PREFIX = ".sharedesk-quick-";
 
+// 사진·영상 파일에 적힌 정보(#55). 저장소가 알아낸 칸만 있다.
+export interface EntryMedia {
+  // 화면에 보이는 방향의 픽셀 수.
+  width?: number;
+  height?: number;
+  // 찍은 때. 카메라 시계 그대로라 시간대가 없다("2025-07-16T18:20:07").
+  takenAt?: string;
+  camera?: string;
+  lens?: string;
+  // 조리개(f값), 셔터(초), 감도, 초점거리(mm).
+  aperture?: number;
+  exposure?: number;
+  iso?: number;
+  focalLength?: number;
+  // 영상 길이(초).
+  duration?: number;
+}
+
 export interface Entry {
   id: string;
   layoutKey: string;
@@ -14,7 +32,10 @@ export interface Entry {
   isFolder: boolean;
   size: number | null;
   modifiedAt: string | null;
+  // 이 저장소에 생긴 때(올린 때).
+  createdAt?: string;
   mimeType: string | null;
+  media?: EntryMedia;
   // 낙관적 동시성용 불투명 버전 (drive: v2 ETag, local: 파일 identity+mtime).
   // 이동처럼 "내가 본 상태"를 전제로 하는 변경은 이 값을 함께 보내고,
   // 그 사이 남이 바꿨으면 CONFLICT로 거부된다. 목록에만 채워질 수 있다(null 허용).
@@ -142,7 +163,11 @@ export function stateAccessDenied(): StorageError {
 export interface StorageAdapter {
   // reading: 화면에 보여 주려는 읽기. 방금 확인한 상위 폴더를 되묻지 않아도 된다(#50).
   // 쓰기나 공유 전에 "이 데스크의 것인가"를 확인할 때는 넘기지 않는다.
-  getEntry(id: string, options?: { reading?: boolean }): Promise<Entry>;
+  // details: 올린 때와 사진·영상 정보(#55)까지 받는다. 목록에는 언제나 들어 있다.
+  getEntry(
+    id: string,
+    options?: { reading?: boolean; details?: boolean },
+  ): Promise<Entry>;
   // 폴더의 layoutKey를 저장소에 묻지 않고 알 수 있으면 준다. id가 다시 쓰이는 저장소는 없다.
   layoutKeyOf?(folderId: string): string;
   list(folderId: string): Promise<Entry[]>;

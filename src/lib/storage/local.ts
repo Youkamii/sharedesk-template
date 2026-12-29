@@ -287,6 +287,7 @@ async function toEntry(rel: string, name: string): Promise<Entry> {
     isFolder: s.isDirectory(),
     size: s.isDirectory() ? null : s.size,
     modifiedAt: s.mtime.toISOString(),
+    createdAt: s.birthtime.toISOString(),
     mimeType: null,
     version: entryVersion(s),
   };

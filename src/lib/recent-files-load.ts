@@ -94,8 +94,8 @@ export function recentActor(
 // 멤버의 지금 별명. 명단의 진실 원천은 기본 데스크라 어느 스페이스 문맥에서
 // 불러도 기본 문맥에서 읽는다(users.resolveDisplayName과 같은 규칙). 명단을
 // 못 읽으면 별명 없이(= "멤버") 낸다.
-async function memberNicknames(
-  rows: readonly RecentRow[],
+export async function memberNicknames(
+  rows: readonly Pick<RecentRow, "byId" | "guest">[],
 ): Promise<Map<string, string>> {
   const ids = new Set(
     rows.flatMap((row) =>

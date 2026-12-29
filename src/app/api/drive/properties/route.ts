@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "id가 필요합니다" }, { status: 400 });
     }
     try {
-      const entry = await getAdapter().getEntry(id);
+      const entry = await getAdapter().getEntry(id, { details: true });
       const audit = await getEntryAudit(entry.layoutKey);
       const admin = session.role === "admin";
       return NextResponse.json({
@@ -24,6 +24,8 @@ export async function GET(req: NextRequest) {
           size: entry.size,
           modifiedAt: entry.modifiedAt,
           mimeType: entry.mimeType,
+          createdAt: entry.createdAt ?? null,
+          media: entry.media ?? null,
         },
         uploadedBy: audit?.uploadedBy ?? null,
         uploadedAt: audit?.uploadedAt ?? null,

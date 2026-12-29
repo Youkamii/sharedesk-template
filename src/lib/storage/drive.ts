@@ -24,6 +24,12 @@ import {
   stateAccessDenied,
 } from "./types";
 import {
+  entryMediaOf,
+  MEDIA_FIELDS_V2,
+  MEDIA_FIELDS_V3,
+  type DriveMediaFields,
+} from "./drive-media";
+import {
   isGoogleWorkspacePreviewMime,
   officePreviewImport,
   type OfficePreviewImport,
@@ -42,6 +48,7 @@ const V2_API = "https://www.googleapis.com/drive/v2";
 const V2_UPLOAD_API = "https://www.googleapis.com/upload/drive/v2";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const FILE_FIELDS = "id,name,mimeType,size,modifiedTime";
+const FILE_FIELDS_V2 = `id,title,mimeType,fileSize,modifiedDate,etag,${MEDIA_FIELDS_V2}`;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const TRASH_CONCURRENCY = 4;
 const MAX_OFFICE_PREVIEW_SOURCE_BYTES = 25 * 1024 * 1024;
@@ -614,12 +621,13 @@ async function driveFetch(
   return res;
 }
 
-interface DriveFile {
+interface DriveFile extends DriveMediaFields {
   id: string;
   name: string;
   mimeType: string;
   size?: string;
   modifiedTime?: string;
+  createdTime?: string;
   parents?: string[];
   trashed?: boolean;
 }
@@ -979,12 +987,13 @@ async function findDirectPermissionForEmail(
 
 // v2 파일 리소스 — 목록·이동은 v2를 쓴다. v2만 항목별 ETag(버전)를 주고,
 // If-Match 조건부 쓰기를 실제로 집행하기 때문이다 (scripts/verify-ifmatch.mjs 실측).
-interface DriveFileV2 {
+interface DriveFileV2 extends DriveMediaFields {
   id: string;
   title: string;
   mimeType: string;
   fileSize?: string;
   modifiedDate?: string;
+  createdDate?: string;
   etag?: string;
   thumbnailLink?: string;
 }
@@ -1037,6 +1046,15 @@ async function fetchThumbnail(
   };
 }
 
+// 받아 오지 않았거나 알 수 없는 칸은 넣지 않는다.
+function detailsOf(
+  createdAt: string | undefined,
+  file: DriveMediaFields,
+): Pick<Entry, "createdAt" | "media"> {
+  const media = entryMediaOf(file);
+  return { ...(createdAt && { createdAt }), ...(media && { media }) };
+}
+
 function toEntry(f: DriveFile, id = f.id): Entry {
   const isFolder = f.mimeType === FOLDER_MIME;
   return {
@@ -1048,6 +1066,7 @@ function toEntry(f: DriveFile, id = f.id): Entry {
     modifiedAt: f.modifiedTime ?? null,
     mimeType: f.mimeType,
     version: null,
+    ...detailsOf(f.createdTime, f),
   };
 }
 
@@ -1062,6 +1081,7 @@ function toEntryV2(f: DriveFileV2): Entry {
     modifiedAt: f.modifiedDate ?? null,
     mimeType: f.mimeType,
     version: f.etag ?? null,
+    ...detailsOf(f.createdDate, f),
   };
 }
 
@@ -1080,11 +1100,15 @@ async function assertNameFree(parent: string, name: string): Promise<void> {
 export class DriveAdapter implements StorageAdapter {
   async getEntry(
     id: string,
-    { reading = false }: { reading?: boolean } = {},
+    {
+      reading = false,
+      details = false,
+    }: { reading?: boolean; details?: boolean } = {},
   ): Promise<Entry> {
     const real = resolveId(id);
+    const fields = `${FILE_FIELDS},parents,trashed${details ? `,${MEDIA_FIELDS_V3}` : ""}`;
     const [res] = await Promise.all([
-      driveFetch(`${API}/files/${real}?fields=${FILE_FIELDS},parents,trashed`),
+      driveFetch(`${API}/files/${real}?fields=${fields}`),
       ensureStateDir(),
     ]);
     const file = (await res.json()) as DriveFile;
@@ -1127,7 +1151,7 @@ export class DriveAdapter implements StorageAdapter {
   private listChildren(folder: string): Promise<DriveFileV2[]> {
     return listV2(
       `'${folder}' in parents and trashed=false`,
-      "id,title,mimeType,fileSize,modifiedDate,etag,thumbnailLink",
+      `${FILE_FIELDS_V2},thumbnailLink`,
     );
   }
 
@@ -1285,7 +1309,7 @@ export class DriveAdapter implements StorageAdapter {
       .parents?.[0];
     if (parent) await assertNameFree(parent, clean);
     const params = new URLSearchParams({
-      fields: "id,title,mimeType,fileSize,modifiedDate,etag",
+      fields: FILE_FIELDS_V2,
     });
     const res = await driveFetch(`${V2_API}/files/${real}?${params}`, {
       method: "PATCH",
@@ -1364,7 +1388,7 @@ export class DriveAdapter implements StorageAdapter {
 
     if (parent === target) {
       const currentRes = await driveFetch(
-        `${V2_API}/files/${real}?fields=id,title,mimeType,fileSize,modifiedDate,etag`,
+        `${V2_API}/files/${real}?fields=${FILE_FIELDS_V2}`,
       );
       const current = (await currentRes.json()) as DriveFileV2;
       if (current.etag !== expectedVersion) {
@@ -1383,7 +1407,7 @@ export class DriveAdapter implements StorageAdapter {
     const params = new URLSearchParams({
       addParents: target,
       removeParents: parent,
-      fields: "id,title,mimeType,fileSize,modifiedDate,etag",
+      fields: FILE_FIELDS_V2,
     });
     try {
       const res = await driveFetch(`${V2_API}/files/${real}?${params}`, {
@@ -1755,7 +1779,7 @@ export class DriveAdapter implements StorageAdapter {
     // 조건부 본문 교체를 보내야 오래된 편집이 412(CONFLICT)로 거부된다.
     try {
       const response = await driveFetch(
-        `${V2_UPLOAD_API}/files/${real}?uploadType=media&fields=id,title,mimeType,fileSize,modifiedDate,etag`,
+        `${V2_UPLOAD_API}/files/${real}?uploadType=media&fields=${FILE_FIELDS_V2}`,
         {
           method: "PUT",
           headers: {

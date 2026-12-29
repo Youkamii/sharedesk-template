@@ -2,7 +2,7 @@ import { after } from "next/server";
 import type { SessionInfo } from "@/lib/auth";
 import { createSerialQueue } from "@/lib/serial-queue";
 import { getAdapter } from "@/lib/storage";
-import type { Entry } from "@/lib/storage/types";
+import { ROOT_ID, type Entry } from "@/lib/storage/types";
 
 // 항목별 내력(#14) — "이 파일을 누가 올렸고, 누가 받아 갔는지".
 // activity.json은 데스크 전체의 최근 200건이라 파일 하나의 내력을 물어볼 수
@@ -265,10 +265,24 @@ export async function getEntryAudit(
   return normalize(state.value).entries[layoutKey] ?? null;
 }
 
-// 최근 파일 창(#16 C-1)은 한 번에 전부 읽는다 — 상태 파일 하나(최대
-// MAX_ENTRIES건)라 거르고 정렬하는 일은 읽은 쪽(recent-files)이 한다.
+// 마지막으로 읽은 내력 파일(데스크마다 하나). 저장소에 버전만 물어 그대로면 본문을 다시 받지
+// 않는다 — 자세히 보기(#57)는 폴더를 읽을 때마다 올린 사람을 함께 묻는다.
+const MAX_REMEMBERED_FILES = 20;
+const lastRead = new Map<string, { version: string; value: EntryAuditFile }>();
+
+// 최근 파일 창(#16 C-1)과 자세히 보기는 한 번에 전부 읽는다 — 상태 파일 하나(최대
+// MAX_ENTRIES건)라 거르고 정렬하는 일은 읽은 쪽이 한다.
 export async function listEntryAudits(): Promise<Record<string, EntryAudit>> {
-  const state = await getAdapter().readStateVersioned<EntryAuditFile>(FILE);
+  const adapter = getAdapter();
+  const desk = adapter.layoutKeyOf?.(ROOT_ID) ?? "";
+  const state = await adapter.readStateVersioned<EntryAuditFile>(
+    FILE,
+    lastRead.get(desk),
+  );
+  if (state.version && state.value) {
+    if (lastRead.size >= MAX_REMEMBERED_FILES) lastRead.clear();
+    lastRead.set(desk, { version: state.version, value: state.value });
+  }
   return normalize(state.value).entries;
 }
 
