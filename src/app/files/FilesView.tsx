@@ -1422,7 +1422,7 @@ export default function FilesView({
         item.view.details
           ? arrangeRows(
               entries,
-              detailColumns(item.data.entries, { uploader: !isGuest }),
+              detailColumns(item.data.entries),
             )
           : arrangeIcons(entries, {
               columns:
@@ -1437,7 +1437,6 @@ export default function FilesView({
     desktopView.icons,
     folderColors,
     iconColumns,
-    isGuest,
     rootData.entries,
     rootDesktopBounds,
     uploaderName,

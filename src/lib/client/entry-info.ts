@@ -115,14 +115,11 @@ const columnSets = new Map<string, readonly DetailColumn[]>();
 /** 이 폴더에 보일 칸. 사진·영상 칸은 채울 값이 하나라도 있을 때만 낸다. */
 export function detailColumns(
   entries: readonly SortableEntry[],
-  { uploader }: { uploader: boolean },
 ): readonly DetailColumn[] {
   const some = (has: (media: EntryMedia) => unknown) =>
     entries.some(({ media }) => media && has(media));
   const shown = COLUMNS.filter(({ id }) => {
     switch (id) {
-      case "uploader":
-        return uploader;
       case "taken":
         return some((media) => media.takenAt);
       case "pixels":

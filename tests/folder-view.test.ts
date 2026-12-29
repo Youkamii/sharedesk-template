@@ -161,7 +161,7 @@ test("바탕화면은 휴지통을 피한 칸에 차례로 놓고, 모자라면 
 });
 
 test("자세히 보기는 한 줄에 하나씩, 창 너비를 다 차지하게 놓는다 (#57)", () => {
-  const layout = arrangeRows(keyed(3), detailColumns([], { uploader: true }));
+  const layout = arrangeRows(keyed(3), detailColumns([]));
   assert.deepEqual(
     [...layout.boxes.values()].map(({ x, y }) => [x, y]),
     [[0, 0], [0, 28], [0, 56]],
@@ -170,13 +170,11 @@ test("자세히 보기는 한 줄에 하나씩, 창 너비를 다 차지하게 �
   assert.ok([...layout.boxes.values()].every(({ width }) => width > 10_000));
 });
 
-test("사진 칸은 그 폴더에 사진 정보가 있을 때만, 올린 사람은 볼 수 있을 때만 낸다 (#57)", () => {
-  const ids = (entries: SortableEntry[], uploader = true) =>
-    detailColumns(entries, { uploader }).map(({ id }) => id);
+test("사진 칸은 그 폴더에 사진 정보가 있을 때만 낸다 (#57)", () => {
+  const ids = (entries: SortableEntry[]) => detailColumns(entries).map(({ id }) => id);
   assert.deepEqual(ids([file("a.txt")]), [
     "name", "modified", "kind", "size", "uploader", "created",
   ]);
-  assert.ok(!ids([], false).includes("uploader"));
   assert.deepEqual(
     ids([file("a.txt"), file("b.png", { media: { width: 1, height: 1 } })]).slice(6),
     ["pixels"],
