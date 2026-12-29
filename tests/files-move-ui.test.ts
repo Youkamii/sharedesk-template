@@ -2013,11 +2013,11 @@ test("정렬하거나 자세히 봐도 고르기·끌기·미리보기는 화면
   const everyone = between("async function moveForEveryone", "function alignIcons");
   assert.ok(
     everyone.indexOf("await saveSharedMoves(") > 0 &&
-      everyone.indexOf("await saveSharedMoves(") < everyone.indexOf("setLayoutUndo("),
+      everyone.indexOf("await saveSharedMoves(") < everyone.indexOf("setLayoutUndos("),
   );
   assert.match(
     between("async function undoLayout", "function selectSnapDrops"),
-    /if \(now\.layoutError\) throw[\s\S]*?unchangedSince\([\s\S]*?if \(result !== "saved"\) return;\s*setLayoutUndo\(/,
+    /if \(now\.layoutError\) throw[\s\S]*?unchangedSince\([\s\S]*?if \(result !== "saved"\) return;\s*setLayoutUndos\(/,
   );
   // 창에 묶인 저장 줄을 쓰지 않아, 창을 닫거나 다른 폴더로 가도 도중에 끊기지 않는다.
   assert.doesNotMatch(

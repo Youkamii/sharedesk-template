@@ -119,6 +119,7 @@ import {
 } from "@/lib/client/icon-grid";
 import {
   movesTo,
+  undoableIn,
   undoOf,
   unchangedSince,
   type SharedMove,
@@ -502,8 +503,8 @@ type ContextMenuState = {
 
 type SharedFolder = { folderId: string; folderIdentity: string };
 
-// 함께 쓰는 자리를 한꺼번에 바꾼 뒤 되돌릴 자리(#56). 저장에 성공했을 때만 만든다. 창이 아니라
-// 폴더에 묶여 있어, 창을 닫거나 다른 폴더로 간 뒤에도 되돌릴 수 있다.
+// 함께 쓰는 자리를 한꺼번에 바꾼 뒤 되돌릴 자리(#56). 창이 아니라 폴더에 묶여 있어, 창을 닫거나
+// 다른 폴더로 간 뒤에도 되돌릴 수 있다.
 type LayoutUndo = SharedFolder & {
   notice: string;
   moves: readonly SharedMove[];
@@ -609,6 +610,7 @@ const DETAILS_FREE_HEIGHT = 44;
 const VIEW_MENU_WIDTH = 252;
 const VIEW_MENU_HEIGHT = 372;
 const UNDO_NOTICE_MS = 12_000;
+const REMEMBERED_UNDOS = 10;
 const PLANE_MIN_HEIGHT = 220;
 const MAX_LOGICAL_COORDINATE = 1_000_000;
 
@@ -1058,7 +1060,8 @@ export default function FilesView({
   const [desktopView, setDesktopView] = useState<FolderView>(SHARED_VIEW);
   const desktopViewRef = useRef(desktopView);
   const [snapDrops, setSnapDrops] = useState(false);
-  const [layoutUndo, setLayoutUndo] = useState<LayoutUndo | null>(null);
+  // 최근 것부터.
+  const [layoutUndos, setLayoutUndos] = useState<readonly LayoutUndo[]>([]);
   // 정렬한 아이콘이 한 줄에 몇 개 들어가는지(창 id마다).
   const [iconColumns, setIconColumns] = useState<
     Readonly<Record<string, number>>
@@ -1451,6 +1454,8 @@ export default function FilesView({
   useEffect(() => {
     if (narrow || !flowingWindows) return;
     const measured = new Map<HTMLElement, number>();
+    // 마지막으로 줄을 세웠을 때의 높이. 창이 줄어든 뒤의 높이로는 무엇이 보이고 있었는지 알 수 없다.
+    const heights = new Map<HTMLElement, number>();
     let pressedAt = -Infinity;
     let timer = 0;
     // 방금 누르거나 방향키로 고른 아이콘.
@@ -1475,14 +1480,16 @@ export default function FilesView({
         if (iconColumnsRef.current[id] === columns) return [];
         // 보이던 것만 따라간다. 화면 밖에 있던 것까지 찾아가면 보던 자리를 빼앗는다.
         const icon = cursorIcon(id, canvas);
+        const height = Math.max(canvas.clientHeight, heights.get(canvas) ?? 0);
         const followed =
           icon &&
-          icon.offsetTop < canvas.scrollTop + canvas.clientHeight &&
+          icon.offsetTop < canvas.scrollTop + height &&
           icon.offsetTop + icon.offsetHeight > canvas.scrollTop
             ? icon
             : null;
         return [{ id, columns, canvas, followed }];
       });
+      canvases.forEach((canvas) => heights.set(canvas, canvas.clientHeight));
       if (changed.length === 0) return;
       flushSync(() =>
         setIconColumns((current) => ({
@@ -5750,9 +5757,13 @@ export default function FilesView({
     const folder = { folderId, folderIdentity: data.folderIdentity };
     const result = await saveSharedMoves(folder, moves, async () => moves);
     if (result === "rejected") return false;
-    // 답을 못 받았어도 저장됐을 수 있어 되돌릴 길을 남긴다. 되돌리기는 내가 놓은 자리에 그대로
-    // 있는 것만 건드리므로, 저장되지 않았더라도 해가 없다.
-    setLayoutUndo({ ...folder, notice, moves: undoOf(moves) });
+    // 답을 못 받았어도 저장됐을 수 있어 되돌릴 길을 남긴다(undoableIn).
+    setLayoutUndos((current) =>
+      [{ ...folder, notice, moves: undoOf(moves) }, ...current].slice(
+        0,
+        REMEMBERED_UNDOS,
+      ),
+    );
     if (result === "unknown") return false;
     setNotice(notice, UNDO_NOTICE_MS);
     return true;
@@ -5830,11 +5841,10 @@ export default function FilesView({
     }
   }
 
-  async function undoLayout() {
+  async function undoLayout(undo: LayoutUndo) {
     closeViewMenu();
-    const undo = layoutUndo;
-    if (!undo || sharedSavesRef.current.has(undo.folderId)) return;
     const { folderId, moves } = undo;
+    if (sharedSavesRef.current.has(folderId)) return;
     // 화면에서 이미 다시 옮긴 것은 그 자리에 두고, 나머지만 먼저 되돌려 그린다.
     const scopeIds = scopesShowing(folderId);
     const data = scopeIds[0] && scopeData(scopeIds[0]);
@@ -5860,7 +5870,7 @@ export default function FilesView({
     });
     // 저장하지 못했으면 기록을 남겨 두어 다시 누를 수 있게 한다.
     if (result !== "saved") return;
-    setLayoutUndo((current) => (current === undo ? null : current));
+    setLayoutUndos((current) => current.filter((value) => value !== undo));
     setNotice(
       undone > 0
         ? t("앞의 자리로 되돌렸습니다")
@@ -5881,15 +5891,21 @@ export default function FilesView({
   // 함께 쓰는 자리를 바꿀 수 있는 사람에게, 아이콘으로 볼 때만 준다.
   function sharedLayoutActions(scopeId: string): SharedLayoutActions | null {
     if (!allowUpload || viewOf(scopeId).details) return null;
+    const data = scopeData(scopeId);
+    const undo =
+      data &&
+      undoableIn(
+        layoutUndos,
+        scopeFolderId(scopeId),
+        data.entries,
+        data.positions,
+      );
     return {
       snap: snapDrops,
       onSnap: selectSnapDrops,
       onAlign: () => alignIcons(scopeId),
       onShareOrder: () => void shareOrder(scopeId),
-      onUndo:
-        layoutUndo?.folderId === scopeFolderId(scopeId)
-          ? () => void undoLayout()
-          : null,
+      onUndo: undo ? () => void undoLayout(undo) : null,
     };
   }
 
@@ -8794,6 +8810,8 @@ export default function FilesView({
     />
   );
 
+  // 지금 떠 있는 알림이 말하는 그 변경.
+  const noticeUndo = layoutUndos.find((undo) => undo.notice === notice);
   const contextMenuBatch = contextMenu?.entry
     ? selectedBatch(contextMenu.scopeId, contextMenu.entry)
     : [];
@@ -12179,11 +12197,11 @@ export default function FilesView({
             {/* 서버가 준 한국어 오류 문구도 사전에 있으면 번역돼 나간다. */}
             {t(notice)}
           </button>
-          {layoutUndo?.notice === notice && (
+          {noticeUndo && (
             <button
               type="button"
               className={styles.toastAction}
-              onClick={() => void undoLayout()}
+              onClick={() => void undoLayout(noticeUndo)}
             >
               {t("되돌리기")}
             </button>

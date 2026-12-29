@@ -18,7 +18,12 @@ import {
 } from "../src/lib/client/folder-view";
 import { gridColumnsFor, gridSpot, snapToGrid } from "../src/lib/client/icon-grid";
 import { rootDesktopGrid } from "../src/lib/client/root-desktop-layout";
-import { movesTo, undoOf, unchangedSince } from "../src/lib/client/shared-layout";
+import {
+  movesTo,
+  undoableIn,
+  undoOf,
+  unchangedSince,
+} from "../src/lib/client/shared-layout";
 
 const file = (
   name: string,
@@ -250,4 +255,23 @@ test("되돌리기는 화면에 그린 자리가 아니라 저장돼 있던 자�
   assert.deepEqual(unchangedSince(undo, renamed, { b: { x: 700, y: 10, version: 2 } }), []);
   // 지워진 것이 섞여 있어도 나머지는 되돌린다.
   assert.deepEqual(unchangedSince(undo, [renamed[1]], { ...now, b: { x: 108, y: 10, version: 2 } }), [undo[1]]);
+});
+
+test("다음 변경이 저장되지 않았으면 앞서 한 변경을 되돌린다 (#56)", () => {
+  const entries = [{ id: "id-a", layoutKey: "a" }];
+  const at = (x: number, version: number) => ({ a: { x, y: 10, version } });
+  const move = (stored: ReturnType<typeof at>, x: number) => ({
+    folderId: "folder",
+    moves: undoOf(movesTo(entries, stored, new Map([["a", { x, y: 10 }]]))),
+  });
+  // 0 → 100은 저장됐고, 100 → 200은 보냈지만 답을 못 받았다.
+  const first = move(at(0, 1), 100);
+  const second = move(at(100, 2), 200);
+  const undos = [second, first];
+  const undoable = (stored: ReturnType<typeof at>, folderId = "folder") =>
+    undoableIn(undos, folderId, entries, stored);
+  assert.equal(undoable(at(100, 2)), first, "두 번째가 저장되지 않았다");
+  assert.equal(undoable(at(200, 3)), second, "두 번째도 저장돼 있었다");
+  assert.equal(undoable(at(300, 4)), undefined, "그 뒤에 남이 다시 옮겼다");
+  assert.equal(undoable(at(100, 2), "다른 폴더"), undefined);
 });

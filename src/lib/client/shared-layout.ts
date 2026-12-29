@@ -71,3 +71,22 @@ export function unchangedSince(
       : [];
   });
 }
+
+/**
+ * 한꺼번에 바꾼 기록들(최근 것부터) 가운데 이 폴더에서 지금 되돌릴 수 있는 것. 저장됐는지 모르는
+ * 기록도 섞여 있을 수 있다 — 저장되지 않았으면 내가 놓은 그대로인 것이 없어, 그 앞의 것이 나온다.
+ */
+export function undoableIn<
+  T extends { folderId: string; moves: readonly SharedMove[] },
+>(
+  undos: readonly T[],
+  folderId: string,
+  entries: readonly PlacedEntry[],
+  stored: StoredSpots,
+): T | undefined {
+  return undos.find(
+    (undo) =>
+      undo.folderId === folderId &&
+      unchangedSince(undo.moves, entries, stored).length > 0,
+  );
+}
